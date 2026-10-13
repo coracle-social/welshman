@@ -26,6 +26,7 @@ import {Socket, SocketStatus, SocketEvent, SocketPolicy} from "./socket.js"
 import {AuthStatus, AuthStateEvent} from "./auth.js"
 import {socketPolicyMultiplex} from "./multiplex.js"
 import {catchUpFilter} from "./util.js"
+import type {Unsubscriber} from "./util.js"
 
 /**
  * Handles auth-related message management:
@@ -382,6 +383,8 @@ export const socketPolicyLifecycle = (socket: Socket) => {
 export type SocketPolicyAuthOptions = {
   sign: (event: StampedEvent) => Promise<SignedEvent>
   shouldAuth?: (socket: Socket) => boolean
+  // Notifies when shouldAuth's inputs change, so a challenge it declined can be answered later.
+  recheck?: {subscribe: (run: () => void) => Unsubscriber}
 }
 
 /**
@@ -392,18 +395,95 @@ export type SocketPolicyAuthOptions = {
 export const makeSocketPolicyAuth = (options: SocketPolicyAuthOptions) => (socket: Socket) => {
   const shouldAuth = options.shouldAuth || always(true)
 
-  const unsubscribers = [
-    on(socket.auth, AuthStateEvent.Status, (status: AuthStatus) => {
-      if (status === AuthStatus.Requested && shouldAuth(socket)) {
-        socket.auth.doAuth(options.sign)
-      }
-    }),
-  ]
+  const attemptAuth = () => {
+    if (socket.auth.status === AuthStatus.Requested && shouldAuth(socket)) {
+      socket.auth.doAuth(options.sign)
+    }
+  }
+
+  const unsubscribers = [on(socket.auth, AuthStateEvent.Status, attemptAuth)]
+
+  if (options.recheck) {
+    unsubscribers.push(options.recheck.subscribe(attemptAuth))
+  }
 
   return () => {
     unsubscribers.forEach(call)
   }
 }
+
+export type SocketPolicyRefusalsOptions = {
+  onAllowed: (socket: Socket) => void
+  onRefused: (socket: Socket, reason: string) => void
+}
+
+/**
+ * Factory function for a policy which reports how the relay answers each request and publish:
+ * allowed when it serves one, refused when it turns one away as "restricted:" or "blocked:"
+ * (NIP-01's reasons for lacking access). Other failures report nothing, including an
+ * auth-required refusal, since the message is sent again once auth completes.
+ * @param options - SocketPolicyRefusalsOptions object
+ * @return a socket policy
+ */
+export const makeSocketPolicyRefusals =
+  (options: SocketPolicyRefusalsOptions) => (socket: Socket) => {
+    const pending = new Set<string>()
+
+    const allow = (id: string) => {
+      if (pending.delete(id)) {
+        options.onAllowed(socket)
+      }
+    }
+
+    const fail = (id: string, reason = "") => {
+      const refused =
+        matchReason(RelayReasonPrefix.Restricted, reason) ||
+        matchReason(RelayReasonPrefix.Blocked, reason)
+
+      if (pending.delete(id) && refused) {
+        options.onRefused(socket, reason)
+      }
+    }
+
+    const unsubscribers = [
+      on(socket, SocketEvent.Send, (message: ClientMessage) => {
+        if (isClientReq(message) || isClientNegOpen(message)) {
+          pending.add(message[1])
+        }
+
+        if (isClientEvent(message)) {
+          pending.add(message[1].id)
+        }
+
+        if (isClientClose(message) || isClientNegClose(message)) {
+          pending.delete(message[1])
+        }
+      }),
+      on(socket, SocketEvent.Receive, (message: RelayMessage) => {
+        if (isRelayEose(message) || isRelayNegMsg(message)) {
+          allow(message[1])
+        }
+
+        if (isRelayOk(message)) {
+          const [, id, ok, reason] = message
+
+          if (ok) {
+            allow(id)
+          } else {
+            fail(id, reason)
+          }
+        }
+
+        if (isRelayClosed(message) || isRelayNegErr(message)) {
+          fail(message[1], message[2])
+        }
+      }),
+    ]
+
+    return () => {
+      unsubscribers.forEach(call)
+    }
+  }
 
 // Multiplex runs after the policies that take messages back out of the queues
 export const defaultSocketPolicies: SocketPolicy[] = [

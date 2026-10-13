@@ -136,7 +136,10 @@ type AppPolicy = (app: IApp) => Unsubscriber
 ### Auth policy builders
 
 ```typescript
-makeAppPolicyAuth(shouldAuth: (socket: Socket, app: IApp) => boolean): AppPolicy
+makeAppPolicyAuth(
+  shouldAuth: (socket: Socket, app: IApp) => boolean,
+  recheck?: (app: IApp) => Readable<unknown>,  // re-asks shouldAuth when this changes
+): AppPolicy
 
 appPolicyAuthNever            // never answer AUTH
 appPolicyAuthAlways           // always answer AUTH

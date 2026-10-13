@@ -48,6 +48,28 @@ Creates a policy that answers authentication challenges.
 **Options:**
 - `sign: (event) => Promise<SignedEvent>` - Signing function
 - `shouldAuth?: (socket) => boolean` - Optional auth condition
+- `recheck?: {subscribe(run)}` - Notifies when `shouldAuth`'s inputs change, such as a svelte store of the lists it reads. A challenge `shouldAuth` declined is answered once it changes its mind
+
+## Refusal Tracking
+
+### `makeSocketPolicyRefusals(options)`
+
+Creates a policy that reports how the relay answers each request and publish. It holds no state of its own beyond the messages awaiting an answer, so the caller decides what the answers add up to.
+
+**Options:**
+- `onAllowed: (socket) => void` - The relay served a request (`EOSE` or `NEG-MSG`) or accepted a publish (`OK` true)
+- `onRefused: (socket, reason) => void` - The relay turned one away with NIP-01's `restricted:` or `blocked:` reason
+
+Other failures report nothing, including an `auth-required:` refusal, since the message is sent again once auth completes. The policy isn't in `defaultSocketPolicies`.
+
+```typescript
+pool.addSocketPolicy(
+  makeSocketPolicyRefusals({
+    onAllowed: socket => console.log("served by", socket.url),
+    onRefused: (socket, reason) => console.log("refused by", socket.url, reason),
+  }),
+)
+```
 
 ## Default Policies
 

@@ -1,4 +1,4 @@
-import type {Unsubscriber} from "svelte/store"
+import type {Readable, Unsubscriber} from "svelte/store"
 import {on, noop, always, randomId} from "@welshman/lib"
 import {WRAP, verifyEvent} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
@@ -33,7 +33,10 @@ export type AppPolicy = (app: IApp) => Unsubscriber
  * call this with a custom predicate.
  */
 export const makeAppPolicyAuth =
-  (shouldAuth: (socket: Socket, app: IApp) => boolean): AppPolicy =>
+  (
+    shouldAuth: (socket: Socket, app: IApp) => boolean,
+    recheck?: (app: IApp) => Readable<unknown>,
+  ): AppPolicy =>
   app => {
     if (!app.user) {
       return noop
@@ -43,6 +46,7 @@ export const makeAppPolicyAuth =
       makeSocketPolicyAuth({
         sign: app.user.sign,
         shouldAuth: socket => shouldAuth(socket, app),
+        recheck: recheck?.(app),
       }),
     )
   }

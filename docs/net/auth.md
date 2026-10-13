@@ -15,8 +15,7 @@
 
 **Methods:**
 - `doAuth(sign)` - Signs and sends a response to the current challenge
-- `attemptAuth(sign)` - Opens the socket, waits up to a second for a challenge, answers it, and waits up to three seconds for the relay's response
-- `retryAuth(sign)` - Resets the current challenge to `Requested` and calls `attemptAuth` again
+- `authenticate(sign, signal)` - Opens the socket, waits up to three seconds for a challenge, and answers it, answering again if an earlier answer was refused or the signer failed. Resolves to an `AuthResult` (`{ok, status, reason}`) once the relay accepts or refuses, or it never challenges, or `signal` aborts. `ok` is true when the socket is open and the relay either accepted or never asked
 - `cleanup()` - Removes event listeners
 
 **Events:**
@@ -31,7 +30,12 @@ socket.auth.on(AuthStateEvent.Status, (status) => {
   console.log('Auth status:', status)
 })
 
-await socket.auth.attemptAuth(template => signer.sign(template))
+const result = await socket.auth.authenticate(
+  template => signer.sign(template),
+  AbortSignal.timeout(30_000),
+)
 
-await socket.auth.retryAuth(template => signer.sign(template))
+if (!result.ok) {
+  console.log('Auth failed:', result.status, result.reason)
+}
 ```

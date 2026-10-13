@@ -392,6 +392,18 @@ describe("Tools", () => {
     })
   })
 
+  describe("poll", () => {
+    it("should resolve at once when its signal has already aborted", async () => {
+      const controller = new AbortController()
+
+      controller.abort()
+
+      await expect(T.poll({signal: controller.signal, condition: () => false})).resolves.toBe(
+        undefined,
+      )
+    })
+  })
+
   describe("randomId", () => {
     it("should return a pronounceable id, not just a digit", () => {
       for (let i = 0; i < 100; i++) {

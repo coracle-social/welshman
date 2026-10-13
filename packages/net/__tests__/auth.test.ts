@@ -171,4 +171,80 @@ describe("auth", () => {
       expect(sendSpy).toHaveBeenCalledWith(["AUTH", event])
     })
   })
+
+  describe("authenticate", () => {
+    const sign = (e: StampedEvent) => Nip01Signer.ephemeral().sign(e)
+
+    beforeEach(() => {
+      vi.useFakeTimers()
+    })
+
+    afterEach(() => {
+      vi.useRealTimers()
+    })
+
+    it("should succeed when the relay never challenges", async () => {
+      // Fake timers don't reach AbortSignal.timeout, so the wait for a challenge is ended by hand.
+      const challengeWait = new AbortController()
+
+      vi.spyOn(AbortSignal, "timeout").mockReturnValue(challengeWait.signal)
+
+      const result = socket.auth.authenticate(sign, new AbortController().signal)
+
+      await vi.advanceTimersByTimeAsync(400)
+      challengeWait.abort()
+
+      await expect(result).resolves.toEqual({ok: true, status: AuthStatus.None, reason: undefined})
+    })
+
+    it("should answer the challenge and resolve with the relay's verdict", async () => {
+      const result = socket.auth.authenticate(sign, new AbortController().signal)
+
+      await vi.advanceTimersByTimeAsync(10)
+      socket.emit(SocketEvent.Receiving, ["AUTH", "challenge123"])
+      await vi.advanceTimersByTimeAsync(400)
+
+      expect(socket.auth.request).toBeDefined()
+
+      socket.emit(SocketEvent.Receiving, ["OK", socket.auth.request, false, "restricted: no"])
+      await vi.advanceTimersByTimeAsync(400)
+
+      await expect(result).resolves.toEqual({
+        ok: false,
+        status: AuthStatus.Forbidden,
+        reason: "restricted: no",
+      })
+    })
+
+    it("should answer again after an earlier answer was refused", async () => {
+      socket.attemptToOpen()
+      await vi.advanceTimersByTimeAsync(10)
+      socket.auth.challenge = "challenge123"
+      socket.auth.setStatus(AuthStatus.Forbidden)
+
+      const result = socket.auth.authenticate(sign, new AbortController().signal)
+
+      await vi.advanceTimersByTimeAsync(400)
+      socket.emit(SocketEvent.Receiving, ["OK", socket.auth.request, true, ""])
+      await vi.advanceTimersByTimeAsync(400)
+
+      await expect(result).resolves.toEqual({ok: true, status: AuthStatus.Ok, reason: ""})
+    })
+
+    it("should stop waiting when the signal aborts", async () => {
+      const controller = new AbortController()
+      const result = socket.auth.authenticate(async () => new Promise(() => {}), controller.signal)
+
+      await vi.advanceTimersByTimeAsync(10)
+      socket.emit(SocketEvent.Receiving, ["AUTH", "challenge123"])
+      await vi.advanceTimersByTimeAsync(400)
+      controller.abort()
+
+      await expect(result).resolves.toEqual({
+        ok: false,
+        status: AuthStatus.PendingSignature,
+        reason: undefined,
+      })
+    })
+  })
 })

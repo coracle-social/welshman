@@ -3,6 +3,8 @@ import {describe, expect, it, vi, beforeEach, afterEach} from "vitest"
 import {Socket, SocketStatus, SocketEvent} from "../src/socket"
 import {AuthStatus, AuthStateEvent} from "../src/auth"
 import {
+  makeSocketPolicyAuth,
+  makeSocketPolicyRefusals,
   socketPolicyAuthBuffer,
   socketPolicyCancelUnsent,
   socketPolicyConnectOnSend,
@@ -863,6 +865,107 @@ describe("policy", () => {
 
       expect(sendSpy).not.toHaveBeenCalled()
       expect(closeSpy).toHaveBeenCalled()
+
+      cleanup()
+    })
+  })
+
+  describe("makeSocketPolicyAuth", () => {
+    it("should answer a declined challenge once recheck notifies", () => {
+      const listeners: (() => void)[] = []
+      const recheck = {
+        subscribe: (run: () => void) => {
+          listeners.push(run)
+
+          return () => listeners.splice(listeners.indexOf(run), 1)
+        },
+      }
+
+      let allowed = false
+
+      const doAuth = vi.spyOn(socket.auth, "doAuth").mockResolvedValue(undefined)
+      const cleanup = makeSocketPolicyAuth({sign: vi.fn(), shouldAuth: () => allowed, recheck})(
+        socket,
+      )
+
+      socket.emit(SocketEvent.Receiving, ["AUTH", "challenge"])
+
+      expect(doAuth).not.toHaveBeenCalled()
+
+      allowed = true
+      listeners.forEach(run => run())
+
+      expect(doAuth).toHaveBeenCalledTimes(1)
+
+      cleanup()
+
+      expect(listeners).toHaveLength(0)
+    })
+  })
+
+  describe("makeSocketPolicyRefusals", () => {
+    const track = () => {
+      const onAllowed = vi.fn()
+      const onRefused = vi.fn()
+      const cleanup = makeSocketPolicyRefusals({onAllowed, onRefused})(socket)
+
+      return {onAllowed, onRefused, cleanup}
+    }
+
+    it("should report a request the relay serves as allowed", () => {
+      const {onAllowed, onRefused, cleanup} = track()
+
+      socket.emit(SocketEvent.Send, ["REQ", "sub", {kinds: [1]}])
+      socket.emit(SocketEvent.Receive, ["EOSE", "sub"])
+
+      expect(onAllowed).toHaveBeenCalledTimes(1)
+      expect(onRefused).not.toHaveBeenCalled()
+
+      cleanup()
+    })
+
+    it("should report a restricted or blocked refusal with its reason", () => {
+      const {onAllowed, onRefused, cleanup} = track()
+
+      socket.emit(SocketEvent.Send, ["REQ", "sub", {kinds: [1]}])
+      socket.emit(SocketEvent.Receive, ["CLOSED", "sub", "restricted: members only"])
+      socket.emit(SocketEvent.Send, ["EVENT", {id: "event"}])
+      socket.emit(SocketEvent.Receive, ["OK", "event", false, "blocked: banned"])
+
+      expect(onRefused).toHaveBeenCalledWith(socket, "restricted: members only")
+      expect(onRefused).toHaveBeenCalledWith(socket, "blocked: banned")
+      expect(onAllowed).not.toHaveBeenCalled()
+
+      cleanup()
+    })
+
+    it("should report nothing for an auth-required refusal or another failure", () => {
+      const {onAllowed, onRefused, cleanup} = track()
+
+      socket.emit(SocketEvent.Send, ["REQ", "sub", {kinds: [1]}])
+      socket.emit(SocketEvent.Receive, ["CLOSED", "sub", "auth-required: sign in"])
+      socket.emit(SocketEvent.Send, ["EVENT", {id: "event"}])
+      socket.emit(SocketEvent.Receive, ["OK", "event", false, "invalid: bad signature"])
+
+      expect(onAllowed).not.toHaveBeenCalled()
+      expect(onRefused).not.toHaveBeenCalled()
+
+      cleanup()
+    })
+
+    it("should report each message once, and ignore answers to messages it didn't see sent", () => {
+      const {onAllowed, onRefused, cleanup} = track()
+
+      socket.emit(SocketEvent.Receive, ["EOSE", "unknown"])
+      socket.emit(SocketEvent.Send, ["EVENT", {id: "event"}])
+      socket.emit(SocketEvent.Receive, ["OK", "event", true, ""])
+      socket.emit(SocketEvent.Receive, ["OK", "event", true, ""])
+      socket.emit(SocketEvent.Send, ["REQ", "sub", {kinds: [1]}])
+      socket.emit(SocketEvent.Send, ["CLOSE", "sub"])
+      socket.emit(SocketEvent.Receive, ["CLOSED", "sub", "restricted: members only"])
+
+      expect(onAllowed).toHaveBeenCalledTimes(1)
+      expect(onRefused).not.toHaveBeenCalled()
 
       cleanup()
     })

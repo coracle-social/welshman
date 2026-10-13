@@ -18,6 +18,7 @@ export enum AuthStatus {
 
 export type AuthResult = {
   ok: boolean
+  status: AuthStatus
   reason?: string
 }
 
@@ -124,34 +125,47 @@ export class AuthState extends EventEmitter {
     }
   }
 
-  async attemptAuth(sign: Sign) {
+  // Opens the socket and answers the relay's challenge, answering again if an earlier answer
+  // failed. Resolves once the relay accepts or refuses, or it never challenges, or `signal` aborts.
+  async authenticate(sign: Sign, signal: AbortSignal): Promise<AuthResult> {
     this.socket.attemptToOpen()
 
-    if (![AuthStatus.Forbidden, AuthStatus.Ok].includes(this.status)) {
-      await poll({
-        signal: AbortSignal.timeout(1000),
-        condition: () => this.status === AuthStatus.Requested,
-      })
+    await poll({signal, condition: () => this.socket.status !== SocketStatus.Opening})
 
-      if (this.status === AuthStatus.Requested) {
-        await this.doAuth(sign)
-      }
-
+    // Some relays challenge as soon as the socket opens, and others only once a request needs it.
+    if (this.socket.status === SocketStatus.Open && !this.challenge) {
       await poll({
-        signal: AbortSignal.timeout(3000),
-        condition: () => this.status !== AuthStatus.PendingResponse,
+        signal: AbortSignal.any([signal, AbortSignal.timeout(3000)]),
+        condition: () => Boolean(this.challenge),
       })
     }
-  }
 
-  async retryAuth(sign: Sign) {
-    if (this.challenge) {
+    if (
+      this.challenge &&
+      [AuthStatus.Forbidden, AuthStatus.DeniedSignature].includes(this.status)
+    ) {
       this.request = undefined
       this.details = undefined
       this.setStatus(AuthStatus.Requested)
     }
 
-    await this.attemptAuth(sign)
+    if (this.status === AuthStatus.Requested) {
+      this.doAuth(sign)
+    }
+
+    // A socket that closes mid-way drops its challenge, which ends the wait too.
+    await poll({
+      signal,
+      condition: () =>
+        !this.challenge ||
+        [AuthStatus.Ok, AuthStatus.Forbidden, AuthStatus.DeniedSignature].includes(this.status),
+    })
+
+    const ok =
+      this.socket.status === SocketStatus.Open &&
+      [AuthStatus.None, AuthStatus.Ok].includes(this.status)
+
+    return {ok, status: this.status, reason: this.details}
   }
 
   cleanup() {

@@ -1202,7 +1202,8 @@ export const poll = ({interval = 300, condition, signal}: PollOptions) =>
       }
     }, interval)
 
-    if (condition()) {
+    // A signal that has already aborted never fires "abort" again.
+    if (condition() || signal.aborted) {
       resolve()
       clearInterval(int)
     }
