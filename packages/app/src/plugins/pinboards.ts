@@ -101,7 +101,7 @@ export class Pins extends DerivedPlugin<PinReader> {
     const scenario = await this.app.use(Router).resolve([inbox(pubkey)])
     const relays = scenario.getUrls()
 
-    return this.app.use(Network).loadComplete({
+    return this.app.use(Network).load({
       filters: [{kinds: [PIN], "#A": [address]}],
       relays: uniq([...relayHints, ...relays]),
     })

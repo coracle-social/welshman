@@ -1,35 +1,34 @@
 # Making Requests
 
-The `Network` plugin (`app.use(Network)`) wraps the `@welshman/net` request, publish and loader functions and binds them to the app's net context (its pool and repository). Cleaning up the app aborts its in-flight requests. The `Sync` plugin (`app.use(Sync)`) adds negentropy-aware reconciliation.
+The `Network` plugin (`app.use(Network)`) wraps the `@welshman/net` request and publish functions and binds them to the app's net context (its pool and repository). Cleaning up the app aborts its in-flight requests. The `Sync` plugin (`app.use(Sync)`) adds negentropy-aware reconciliation.
 
 ## Loading and requesting
 
 ```typescript
 const net = app.use(Network)
 
-// One-shot load — resolves with matching events
-const events = await net.loadComplete({
+// A one-shot request, which resolves with the matching events
+const events = await net.load({
   filters: [{kinds: [1], authors: [pubkey]}],
   relays: ["wss://relay.example"],
+  timeout: 3000,
 })
 
 // Open a subscription
-await net.request({
+net.request({
   filters: [{kinds: [1]}],
   relays: ["wss://relay.example"],
-  autoClose: true,
+  onEvent: event => console.log(event),
 })
 ```
 
-`net.loadComplete` is a shared, batched loader with a 50ms delay and a 3s timeout. It resolves once every relay has closed or timed out, so an empty result means every relay answered nothing. The outbox model routes on that answer.
+`net.load` is `net.request` with `autoClose: true`. A load resolves once every relay has closed or timed out, so an empty result means every relay answered nothing. The outbox model routes on that answer. A `timeout` caps how long a caller waits, and `threshold: 0.5` resolves once half the relays have closed and closes the rest. A load whose results are read reactively from the repository needs neither. Requests made at the same time share a relay subscription through [`socketPolicyMultiplex`](../net/policy#socketpolicymultiplex).
 
-`net.loadLenient` is the same loader with a 0.5 threshold, resolving as soon as half the relays have closed. The rest stay open and their events still reach the repository. It suits calls where nothing routes on the returned array, such as a search whose matches are read reactively.
-
-`net.makeLoader(options)` builds a loader with different batching, bound to the same context. `net.publish(options)` sends a signed event directly. App publishing goes through the [`Publisher`](./publishing), which adds the optimistic write and status tracking.
+`net.publish(options)` sends a signed event directly. App publishing goes through the [`Publisher`](./publishing), which adds the optimistic write and status tracking.
 
 ## The outbox model: `loadUsingOutbox`
 
-Most data plugins load through `loadUsingOutbox`. Given an author's pubkey, it resolves `[...relays(hints), outbox(pubkey)]` (the relay hints plus the author's NIP-65 **write** relays) through the [Router](./routing), loads from the resulting urls with `loadComplete`, and returns the most recent matching event.
+Most data plugins load through `loadUsingOutbox`. Given an author's pubkey, it resolves `[...relays(hints), outbox(pubkey)]` (the relay hints plus the author's NIP-65 **write** relays) through the [Router](./routing), requests the resulting urls once with a 3s timeout, and returns the most recent matching event.
 
 ```typescript
 const latestProfile = await net.loadUsingOutbox(pubkey, {kinds: [0]})

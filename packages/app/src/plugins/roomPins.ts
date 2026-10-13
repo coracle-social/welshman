@@ -25,9 +25,11 @@ export class RoomPinLists extends RelaySignedDerivedPlugin<RoomPinsReader> {
   fetch(key: string, signal?: AbortSignal) {
     const [url, h] = splitRoomKey(key)
 
-    return this.app
-      .use(Network)
-      .loadComplete({relays: [url], signal, filters: [{kinds: [ROOM_PINS], "#d": [h]}]})
+    return this.app.use(Network).load({
+      relays: [url],
+      signal,
+      filters: [{kinds: [ROOM_PINS], "#d": [h]}],
+    })
   }
 
   forRoom = (url: string, h: string) => this.one(makeRoomKey(url, h))

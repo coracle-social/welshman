@@ -50,8 +50,8 @@ export class Events {
     makeDeriveEvent({
       repository: this.app.repository,
       includeDeleted: true,
-      onDerive: (filters: Filter[], hints: string[]) =>
-        this.app.use(Network).loadLenient({filters, relays: hints}),
+      onDerive: (filters: Filter[], relays: string[]) =>
+        this.app.use(Network).load({filters, relays}),
     })(idOrAddress, relays)
 
   isDeleted = (event: TrustedEvent): Projection<boolean> =>

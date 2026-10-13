@@ -409,5 +409,5 @@ call(async () => {
 ## Integration Notes
 
 - **All welshman packages depend on `@welshman/lib`** — `Deferred`, `Emitter`, time constants, and collection utilities are shared across `@welshman/net`, `@welshman/store`, `@welshman/util`, etc.
-- **`@welshman/net`**: `Tracker`, `Repository` and `WrapManager` extend `Emitter`, while `Socket` extends Node's `EventEmitter` directly. `makeLoader` uses `batcher` to combine concurrent load requests; a `batcher`'s `execute` function returns results in the same order as its inputs.
+- **`@welshman/net`**: `Tracker`, `Repository` and `WrapManager` extend `Emitter`, while `Socket` extends Node's `EventEmitter` directly.
 - **`@welshman/app`**: `publication.settled()` returns a `Deferred` that resolves with the publication once it is sent, failed or aborted.

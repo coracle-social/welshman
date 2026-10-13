@@ -1,6 +1,6 @@
 # Request
 
-Functions for requesting events from relays, with validation, deduplication, and batching.
+Functions for requesting events from relays, with validation and deduplication.
 
 ## Functions
 
@@ -10,12 +10,13 @@ Requests events from a single relay using the given filters. Returns a promise t
 
 **Options:**
 - `relay` - Relay URL
-- `filters` - Array of Nostr filters. Each filter is sent as its own subscription
+- `filters` - Array of Nostr filters. Each filter is its own subscription, which [`socketPolicyMultiplex`](./policy#socketpolicymultiplex) may send together with others
 - `signal?` - AbortSignal for cancellation
 - `priority?` - Send priority on the socket's queue
 - `tracker?` - Event tracker for deduplication
 - `context?` - Adapter context
-- `autoClose?` - Close the subscription after EOSE, on socket disconnect, or 30 seconds in, whichever comes first
+- `autoClose?` - Close the subscription after EOSE, on socket disconnect, or at the timeout, whichever comes first
+- `timeout?` - Close the subscription this many milliseconds in. Defaults to 8 seconds with `autoClose`, and to none without
 - `resubscribeAttempts?` - How many times to ask again for a subscription the relay dropped for a reason that might not hold next time, such as a rate limit. Defaults to 0. Refusals NIP-01 marks as final (`restricted:`, `blocked:`, and the rest of `RelayReasonPrefix`) are never retried, and each retry reaches back to the time of the refusal. Only meaningful without `autoClose`.
 - `isEventValid?` - Signature check, defaulting to `verifyEvent`
 - Callback functions: `onEvent`, `onDeleted`, `onInvalid`, `onFiltered`, `onDuplicate`, `onDisconnect`, `onEose`, `onClosed`, `onClose`
@@ -29,28 +30,19 @@ Requests events from multiple relays in parallel, sharing one tracker across the
 **Options:**
 - `relays` - Array of relay URLs
 - `filters` - Array of Nostr filters
-- `threshold?` - Fraction of relays that must close before completing (default: 1)
+- `threshold?` - Fraction of relays that must close before completing, after which the rest are closed (default: 1)
 - All other options from `requestOne`
 
-### makeLoader(options)
+An auto-closing request for a single filter of `ids` resolves as soon as it has every id.
 
-Creates a loader that delays requests and combines those made within `delay` into a single request per relay.
+### load(options)
 
-**Options:**
-- `delay` - Batch delay in milliseconds
-- `timeout?` - Request timeout
-- `threshold?` - Relay completion threshold
-- `context?` - Adapter context
-- `isEventValid?` - Signature check
-
-The loader takes `relays`, `filters`, an optional `signal`, and the optional callbacks `onEvent`, `onDisconnect`, `onEose` and `onClose`.
-
-Without a `threshold` the loader resolves once every relay has closed or timed out. With `threshold: 0.5` it resolves once half have closed; the rest stay open and their events still arrive. `app.use(Network)` exposes `loadComplete` and `loadLenient`, two loaders bound to the app's context with those settings.
+Calls `request` with `autoClose: true`, for a one-shot request. It takes the same options apart from `autoClose`.
 
 ## Example
 
 ```typescript
-import {request, makeLoader} from "@welshman/net"
+import {load, request} from "@welshman/net"
 
 // Without autoClose or a signal this streams indefinitely, and the default socket
 // policies re-send the subscription when the socket reconnects
@@ -61,10 +53,11 @@ const events = await request({
   onEvent: (event, url) => console.log(`Event from ${url}:`, event.id)
 })
 
-const load = makeLoader({delay: 30, timeout: 3000, context})
-
+// A load resolves once every relay has eosed or timed out
 const profileEvents = await load({
   relays: ["wss://relay1.com"],
-  filters: [{kinds: [0], authors: ["pubkey1", "pubkey2"]}]
+  filters: [{kinds: [0], authors: ["pubkey1", "pubkey2"]}],
+  timeout: 3000,
+  context,
 })
 ```

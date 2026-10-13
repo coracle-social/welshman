@@ -64,7 +64,7 @@ export class Profiles extends DerivedPlugin<ProfileReader> {
 
           this.app
             .use(Network)
-            .loadLenient({
+            .load({
               filters: [{kinds: [PROFILE], search}],
               relays: scenario.getUrls(),
             })

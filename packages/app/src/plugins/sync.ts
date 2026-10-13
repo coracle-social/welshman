@@ -31,7 +31,7 @@ export class Sync {
         if (await this.app.use(Relays).hasNegentropy(relay)) {
           await pull({filters, events, relays: [relay], context: this.app.netContext})
         } else {
-          await net.request({filters, relays: [relay], autoClose: true})
+          await net.load({filters, relays: [relay]})
         }
       }),
     )

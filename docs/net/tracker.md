@@ -29,14 +29,13 @@
 ## Example
 
 ```typescript
-import {Tracker, request} from "@welshman/net"
+import {Tracker, load} from "@welshman/net"
 
 const tracker = new Tracker()
 
-await request({
+await load({
   relays: ["wss://relay1.com", "wss://relay2.com"],
   filters: [{kinds: [1], limit: 10}],
-  autoClose: true,
   tracker,
   context,
 })

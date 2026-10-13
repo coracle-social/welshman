@@ -24,6 +24,7 @@ import {
 } from "./message.js"
 import {Socket, SocketStatus, SocketEvent, SocketPolicy} from "./socket.js"
 import {AuthStatus, AuthStateEvent} from "./auth.js"
+import {socketPolicyMultiplex} from "./multiplex.js"
 import {catchUpFilter} from "./util.js"
 
 /**
@@ -404,9 +405,11 @@ export const makeSocketPolicyAuth = (options: SocketPolicyAuthOptions) => (socke
   }
 }
 
+// Multiplex runs after the policies that take messages back out of the queues
 export const defaultSocketPolicies: SocketPolicy[] = [
   socketPolicyAuthBuffer,
   socketPolicyCancelUnsent,
+  socketPolicyMultiplex,
   socketPolicyConnectOnSend,
   socketPolicyLifecycle,
 ]

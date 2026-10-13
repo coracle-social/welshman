@@ -15,7 +15,15 @@ import {
 } from "@welshman/util"
 import {Nip01Signer, ISigner} from "@welshman/signer"
 import {FeedRouter, getFilterSelections} from "./router.js"
-import {LOCAL_RELAY_URL, Tracker, AdapterContext, count, request, publish} from "@welshman/net"
+import {
+  LOCAL_RELAY_URL,
+  Tracker,
+  AdapterContext,
+  count,
+  load,
+  request,
+  publish,
+} from "@welshman/net"
 
 export type RequestPageOptions = {
   filters: Filter[]
@@ -162,8 +170,7 @@ export const requestDVM = async ({
 }: RequestDVMOptions) => {
   if (relayUrls.length === 0) {
     const indexScenario = await router.resolve([indexers()])
-    const events = await request({
-      autoClose: true,
+    const events = await load({
       filters: [{kinds: [RELAYS], authors: tagValues(hexTags("p"), tags)}],
       relays: indexScenario.policy(addMinimalFallbacks).getUrls(),
     })
@@ -196,6 +203,6 @@ export const requestDVM = async ({
 
   return Promise.all([
     publish({event, relays: relayUrls, context}),
-    request({filters, relays: relayUrls, context, autoClose: true, onEvent: onResult}),
+    load({filters, relays: relayUrls, context, onEvent: onResult}),
   ])
 }

@@ -1,13 +1,50 @@
-import {describe, it, expect} from "vitest"
+import {describe, it, expect, vi} from "vitest"
 import {Nip01Signer} from "@welshman/signer"
 import {makeEvent, matchFilters, NOTE, RELAYS, MESSAGING_RELAYS} from "@welshman/util"
 import type {Filter, TrustedEvent} from "@welshman/util"
 import {MockAdapter, AdapterEvent, isRelayEvent} from "@welshman/net"
 import type {ClientMessage, RelayMessage} from "@welshman/net"
 import {App} from "../src/app.js"
+import {appPolicyIngest} from "../src/policy.js"
 import {Network} from "../src/plugins/network.js"
 import {MessagingRelayLists} from "../src/plugins/messagingRelayLists.js"
 import {RelayLists} from "../src/plugins/relayLists.js"
+
+// Each relay answers a REQ with the events it holds, then eoses
+const sockets = vi.hoisted(() => ({
+  events: new Map<string, unknown[]>(),
+  requests: [] as {url: string; message: unknown[]}[],
+}))
+
+// Net depends on isomorphic-ws and app does not, so the mock targets net's copy
+vi.mock("../../net/node_modules/isomorphic-ws", () => {
+  const WebSocket = vi.fn(function (this: any, url: string) {
+    this.url = url
+    setTimeout(() => this.onopen())
+  })
+
+  WebSocket.prototype.send = function (this: any, data: string) {
+    const message = JSON.parse(data)
+
+    if (message[0] === "REQ") {
+      sockets.requests.push({url: this.url, message})
+
+      setTimeout(() => {
+        for (const event of sockets.events.get(this.url) || []) {
+          this.onmessage({data: JSON.stringify(["EVENT", message[1], event])})
+        }
+
+        this.onmessage({data: JSON.stringify(["EOSE", message[1]])})
+      }, 10)
+    }
+  }
+
+  WebSocket.prototype.close = function (this: any) {
+    this.onclose?.()
+  }
+
+  return {default: WebSocket}
+})
 
 // Two indexers, of which only the slower to answer carries the relay list.
 const QUIET = "wss://quiet.example.com/"
@@ -87,29 +124,29 @@ describe("loading over the outbox model", () => {
       signers.map(signer => signer.sign(makeEvent(RELAYS, {tags: [["r", MAIL, "write"]]}))),
     )
 
-    const requests: {url: string; filters: Filter[]}[] = []
+    sockets.events.set(SLOW, relayLists)
 
-    const app = makeApp(
-      {
-        [QUIET]: {events: [], delay: 10},
-        [SLOW]: {events: relayLists, delay: 10},
-      },
-      (url, filters) => requests.push({url, filters}),
-    )
+    // Real sockets, since socketPolicyMultiplex is what merges the loads
+    const app = new App({
+      config: {getIndexerRelays: () => [QUIET, SLOW]},
+      policies: [appPolicyIngest],
+    })
 
     const lists = await Promise.all(pubkeys.map(pubkey => app.use(RelayLists).load(pubkey)))
 
     expect(lists.map(list => list?.urls())).toEqual([[MAIL], [MAIL], [MAIL]])
-    expect(requests.map(request => request.url).sort()).toEqual([QUIET, SLOW])
+    expect(sockets.requests.map(request => request.url).sort()).toEqual([QUIET, SLOW])
 
-    for (const {filters} of requests) {
+    for (const {message} of sockets.requests) {
+      const filters = message.slice(2) as Filter[]
+
       expect(filters.length).toBe(1)
       expect(filters[0].authors?.slice().sort()).toEqual(pubkeys.slice().sort())
     }
   })
 })
 
-describe("the app's two loaders", () => {
+describe("one-shot requests", () => {
   const makeNoteApp = async () => {
     const signer = Nip01Signer.ephemeral()
     const note = await signer.sign(makeEvent(NOTE, {content: "hi"}))
@@ -123,23 +160,26 @@ describe("the app's two loaders", () => {
     }
   }
 
-  it("resolves loadComplete once every relay has answered", async () => {
+  it("resolve once every relay has answered", async () => {
     const {app, note} = await makeNoteApp()
 
-    const events = await app.use(Network).loadComplete({
+    const events = await app.use(Network).load({
       relays: [QUIET, SLOW],
       filters: [{kinds: [NOTE]}],
+      timeout: 3000,
     })
 
     expect(events.map(e => e.id)).toEqual([note.id])
   })
 
-  it("resolves loadLenient once half of them have", async () => {
+  it("resolve at a threshold once that share of relays has answered", async () => {
     const {app} = await makeNoteApp()
 
-    const events = await app.use(Network).loadLenient({
+    const events = await app.use(Network).load({
       relays: [QUIET, SLOW],
       filters: [{kinds: [NOTE]}],
+      timeout: 3000,
+      threshold: 0.5,
     })
 
     expect(events).toEqual([])

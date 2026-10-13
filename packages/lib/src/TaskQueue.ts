@@ -69,7 +69,10 @@ export class TaskQueue<Item> {
       if (this.isPaused) {
         this.isProcessing = false
       } else {
-        for (const item of this.items.splice(0, this.options.batchSize)) {
+        // Taken one at a time, so an item stays removable until its turn
+        for (let i = 0; i < this.options.batchSize && this.items.length > 0; i++) {
+          const item = this.items.shift()!
+
           try {
             for (const subscriber of this._subs) {
               subscriber(item)

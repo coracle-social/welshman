@@ -28,7 +28,7 @@ yarn add @welshman/net
 | `AdapterContext` | `Partial<NetContext>` — what every `context` parameter accepts |
 | `AdapterFactory` | `(url: string, context: NetContext) => AbstractAdapter \| undefined` |
 
-Every entry point (`request`, `requestOne`, `publish`, `publishOne`, `makeLoader`, `diff`/`pull`/`push`) takes an optional `context`. There is no default: without `context.pool` a `wss://` url throws `"Unable to connect to relays without context.pool"`, and without `context.repository` `LOCAL_RELAY_URL` throws `"LOCAL_RELAY_URL cannot be used without context.repository"`. In an app, `app.netContext` is that object and `app.use(Network)` passes it for you.
+Every entry point (`request`, `requestOne`, `publish`, `publishOne`, `diff`/`pull`/`push`) takes an optional `context`. There is no default: without `context.pool` a `wss://` url throws `"Unable to connect to relays without context.pool"`, and without `context.repository` `LOCAL_RELAY_URL` throws `"LOCAL_RELAY_URL cannot be used without context.repository"`. In an app, `app.netContext` is that object and `app.use(Network)` passes it for you.
 
 ### Pool & Sockets
 
@@ -53,12 +53,13 @@ Every entry point (`request`, `requestOne`, `publish`, `publishOne`, `makeLoader
 |--------|-------------|
 | `requestOne(options)` | Subscribe to a single relay; returns `Promise<TrustedEvent[]>` |
 | `request(options)` | Subscribe to multiple relays in parallel; returns `Promise<TrustedEvent[]>` |
-| `makeLoader(options)` | Creates a batching `load` function with configurable delay/timeout/threshold |
+| `load(options)` | `request` with `autoClose: true`, for a one-shot request |
 
 `request` / `requestOne` options (`BaseRequestOptions`):
 - `relay` / `relays` — relay url(s)
 - `filters` — array of nostr `Filter` objects
-- `autoClose?: boolean` — close the subscription after EOSE, on socket disconnect, or 30 seconds in, whichever comes first
+- `autoClose?: boolean` — close the subscription after EOSE, on socket disconnect, or at the timeout, whichever comes first
+- `timeout?: number` — close the subscription this many ms in (default 8 s with `autoClose`, none without)
 - `signal?: AbortSignal` — cancellation
 - `priority?: number` — send priority on the socket's queue
 - `tracker?: Tracker` — cross-relay deduplication (shared automatically by `request`)
@@ -67,11 +68,9 @@ Every entry point (`request`, `requestOne`, `publish`, `publishOne`, `makeLoader
 - `isEventValid?: (event, url) => boolean` — signature check override; defaults to `verifyEvent`
 - Callbacks: `onEvent(event, url)`, `onEose(url)`, `onClose()`, `onDisconnect(url)`, `onFiltered`, `onDuplicate`, `onDeleted`, `onInvalid`, `onClosed(reason, url)`
 
-`request`-only: `threshold?: number` — fraction of relays that must close before the promise resolves (default `1`).
+`request`-only: `threshold?: number` — fraction of relays that must close before the promise resolves and the rest are closed (default `1`). An auto-closing `request` for a single filter of `ids` resolves as soon as it has every id.
 
-`makeLoader` options: `{delay, timeout?, threshold?, context?, isEventValid?}`. The returned `Loader` takes `{relays, filters, signal?, onEvent?, onDisconnect?, onEose?, onClose?}`.
-
-Without `autoClose` or a `signal`, `requestOne` streams indefinitely, and its promise resolves only if the relay closes every subscription. Pass one for a one-shot fetch, or use a loader.
+Without `autoClose` or a `signal`, `requestOne` streams indefinitely, and its promise resolves only if the relay closes every subscription. Pass one for a one-shot fetch.
 
 ### Count
 
@@ -115,7 +114,8 @@ A `SocketPolicy` is `(socket: Socket) => Unsubscriber`, run once per socket at c
 | `socketPolicyCancelUnsent` | Drops a queued REQ or NEG-OPEN together with its close when the close is queued before the request was sent |
 | `socketPolicyConnectOnSend` | Auto-opens closed sockets when a message is queued, unless the socket errored in the last 5 s |
 | `socketPolicyLifecycle` | Owns the socket's lifetime: closes it after 30 s idle with nothing pending; while work *is* pending, probes with a throwaway REQ when nothing has been received for a while and closes if the probe goes unanswered; on an unexpected close, reopens with backoff, which only resets once the relay answers something, and replays pending messages, rewriting each REQ's filters with `catchUpFilter` so nothing is missed; forgets a request as soon as its `CLOSE` is queued, so it never replays one closed during an outage |
-| `defaultSocketPolicies` | `[socketPolicyAuthBuffer, socketPolicyCancelUnsent, socketPolicyConnectOnSend, socketPolicyLifecycle]` |
+| `socketPolicyMultiplex` | Merges REQs queued at the same time into one `MUX-` REQ of at most `MULTIPLEX_MAX_FILTERS` unioned filters, and hands the relay's answers back out under each original id |
+| `defaultSocketPolicies` | `[socketPolicyAuthBuffer, socketPolicyCancelUnsent, socketPolicyMultiplex, socketPolicyConnectOnSend, socketPolicyLifecycle]` |
 
 `defaultSocketPolicies` is a template. `new Pool()` copies it into `pool.socketPolicies`, so mutating the array after a pool exists does nothing for that pool; assign to `pool.socketPolicies` instead.
 
@@ -227,19 +227,18 @@ socket.on(SocketEvent.Status, (status: SocketStatus) => {
 socket.send(['REQ', 'my-sub', {kinds: [1], limit: 10}])
 ```
 
-### Load events (one-shot, batched)
+### Load events (one-shot)
 
 ```typescript
-import {makeLoader} from '@welshman/net'
+import {load} from '@welshman/net'
 
-// Bind a loader to the context once; concurrent calls within `delay` collapse
-// into a single REQ per relay. Without a `threshold` it resolves when every relay has closed
-// or timed out; `threshold: 0.5` resolves at half. `app.use(Network)` binds both to the app.
-const load = makeLoader({delay: 30, timeout: 3000, context})
-
+// Without a `threshold` it resolves when every relay has closed or timed out; `threshold: 0.5`
+// resolves at half. `app.use(Network).load` binds the context for you.
 const events = await load({
   relays: ['wss://relay.example.com', 'wss://relay2.example.com'],
   filters: [{kinds: [0], authors: ['<pubkey>']}],
+  timeout: 3000,
+  context,
 })
 ```
 
@@ -354,10 +353,9 @@ class MyAdapter extends AbstractAdapter {
   }
 }
 
-request({
+load({
   relays: ['myscheme://some-id'],
   filters: [{kinds: [1]}],
-  autoClose: true,
   context: {
     ...context,
     getAdapter: url => (url.startsWith('myscheme://') ? new MyAdapter(url) : undefined),
@@ -370,13 +368,13 @@ A `getAdapter` that returns `undefined` falls through to the built-in resolution
 ### Use LOCAL_RELAY_URL to read/write the local repository
 
 ```typescript
-import {publish, request, LOCAL_RELAY_URL} from '@welshman/net'
+import {publish, load, request, LOCAL_RELAY_URL} from '@welshman/net'
 import {now} from '@welshman/lib'
 
-// `load` is the context-bound loader from "Load events" above
 const events = await load({
   relays: [LOCAL_RELAY_URL],
   filters: [{kinds: [1], authors: ['<pubkey>'], limit: 20}],
+  context,
 })
 
 // Write to the local repository (and any remote relays) in one call
@@ -476,7 +474,7 @@ on(
 - **`Tracker` is shared across relays in `request()`**, so `onDuplicate` fires for events received from more than one relay. That is cross-relay deduplication, not an error.
 - **`Repository.publish()` returns `false` for stale replaceable events.** If a newer version is already stored, the older one is silently dropped.
 - **`makeSocketPolicyAuth` requires a `sign` function** returning `Promise<SignedEvent>`. If the user cancels, throw or reject: `doAuth` catches it and moves to `AuthStatus.DeniedSignature`.
-- **Each filter in `filters` generates a separate REQ** inside `requestOne`. For large filter arrays merge them with `unionFilters` from `@welshman/util` first.
+- **Each filter in `filters` is queued as a separate REQ** inside `requestOne`. `socketPolicyMultiplex` merges REQs queued at the same time, so concurrent requests, live or one-shot, share a relay subscription.
 - **`repository.load()` adds to what is stored.** It inserts every event without per-event notification, then emits a single `"update"`. Call `repository.clear()` first to replace the contents.
 - **`RepositoryUpdate.removed` is a `Set<string>`.** Iterate with `for...of` or `Array.from`. `batch()` from `@welshman/lib` hands your callback a `RepositoryUpdate[]` — merge them yourself or use `mergeRepositoryUpdates`.
 

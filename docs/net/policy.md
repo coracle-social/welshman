@@ -21,6 +21,14 @@ Buffers messages during the authentication flow and replays them after successfu
 
 Drops a `REQ` or `NEG-OPEN` from the send queue, along with its close, when the close is queued before the request was sent.
 
+### `socketPolicyMultiplex`
+
+Sends subscriptions that wait together in the send queue as one merged `REQ`, so requests made at the same time share one of the relay's subscriptions. A `REQ` queued while another is still waiting joins it as a member of a merged `REQ` under a new `MUX-` id, which unions the members' filters and holds at most `MULTIPLEX_MAX_FILTERS` (10). A lone `REQ` goes out unchanged.
+
+The policy hands the relay's events for the merged id to each member whose filters match, and its `EOSE` and `CLOSED` to every member. It also leaves the merged `CLOSED` in the receive queue, so the policies that counted the merged `REQ` see it end. A member's `CLOSE` goes no further while other members remain. After the merged `REQ` eoses, the policy sends it again under the same id with only the remaining filters, starting from now, which replaces the relay's subscription without replaying history. The last member's `CLOSE` closes the merged id, or drops the merged `REQ` if it has not gone out.
+
+The policy pushes merged `REQ`s onto the queue rather than sending them, so the auth buffer keeps the original `REQ`s to replay. It runs after the auth buffer and cancel-unsent, and ignores any message they take back out of a queue. Leaving it out of `pool.socketPolicies` sends every subscription as it was asked for.
+
 ### `socketPolicyConnectOnSend`
 
 Opens a closed socket when a message is sent, unless the socket errored in the last five seconds.

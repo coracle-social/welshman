@@ -168,6 +168,28 @@ describe("requestOne", () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
+  it("closes at the caller's timeout", async () => {
+    const adapter = new MockAdapter("1", vi.fn())
+    const closeSpy = vi.fn()
+
+    requestOne({
+      relay: "whatever",
+      filters: [{kinds: [1]}],
+      context: {getAdapter: () => adapter},
+      autoClose: true,
+      timeout: 1000,
+      onClose: closeSpy,
+    })
+
+    await vi.advanceTimersByTimeAsync(999)
+
+    expect(closeSpy).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(1)
+
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+  })
+
   it("keeps subscriptions open past eose when not auto-closing", async () => {
     const ids: string[] = []
     const sendSpy = vi.fn(m => {
@@ -488,5 +510,31 @@ describe("request", () => {
 
     expect(closeSpy).toHaveBeenCalledTimes(1)
     expect(resolved).toHaveBeenCalledTimes(1)
+  })
+
+  it("ends a one-shot request for known ids once it has them all", async () => {
+    let id1
+    const adapter1 = new MockAdapter("1", m => {
+      if (m[0] === "REQ") {
+        id1 = m[1]
+      }
+    })
+    const adapter2 = new MockAdapter("2", vi.fn())
+    const signer = Nip01Signer.ephemeral()
+    const event = await signer.sign(makeEvent(1))
+    const closeSpy = vi.fn()
+
+    const result = request({
+      relays: ["1", "2"],
+      filters: [{ids: [event.id]}],
+      autoClose: true,
+      context: {getAdapter: (url: string) => (url === "1" ? adapter1 : adapter2)},
+      onClose: closeSpy,
+    })
+
+    adapter1.receive(["EVENT", id1, event])
+
+    expect(await result).toEqual([event])
+    expect(closeSpy).toHaveBeenCalledTimes(1)
   })
 })
