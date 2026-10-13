@@ -65,8 +65,6 @@ export class Relays extends LoadableMapPlugin<Relay> {
     this.project(url, $relay => $relay?.display() ?? displayRelayUrl(url))
 
   hasNegentropy = async (url: string) => (await this.load(url))?.hasNegentropy() ?? false
-
-  hasNip = async (url: string, nip: number | string) => (await this.load(url))?.hasNip(nip) ?? false
 }
 
 // Items must expose their author (the event pubkey) so it can be checked

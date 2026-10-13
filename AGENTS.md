@@ -16,3 +16,7 @@ Rules to follow when creating new domain kinds:
 - Avoid early returns. Declare the result, refine it inside `if` blocks, and return it once at the end.
 - Parsing that doesn't need an event (a content grammar, a tag value's own syntax) belongs in `@welshman/util`, so packages that don't depend on `domain` can use it too.
 - A tag any kind can carry is parsed by a standalone `get*`/`is*` in `src/behaviors/` that the base reader's getter delegates to. Callers holding a bare event need that function, since `reader()` throws on a kind mismatch.
+
+# Code
+
+- Don't reach into an awaited expression inline, as in `(await relays.load(url))?.hasNip(70)`. Await into a named variable and use that: `const relay = await relays.load(url)`, then `relay?.hasNip(70)`.

@@ -145,11 +145,10 @@ const relays = app.use(Relays)
 
 relays.one(url)                              // Readable<Maybe<Relay>> — lazily fetches NIP-11
 relays.display(url)                          // Projection<string>
-await relays.hasNip(url, 50)                 // boolean — does the relay support a NIP?
 await relays.hasNegentropy(url)              // boolean — NIP-77 / negentropy support
 ```
 
-A document's payment fields are read off the [`Relay`](../util/relay) itself: `relay.isPaid()`, `relay.payments_url` and `relay.fees`.
+A relay's NIP support is read off the loaded [`Relay`](../util/relay): `const relay = await relays.load(url)`, then `relay?.hasNip(50)`. Its payment fields are read off the `Relay` too: `relay.isPaid()`, `relay.payments_url` and `relay.fees`.
 
 ## Relay notifications
 

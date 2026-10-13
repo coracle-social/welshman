@@ -8,7 +8,7 @@ import {
   removeUndefined,
   spec,
 } from "@welshman/lib"
-import type {MaybeAsync} from "@welshman/lib"
+import type {Maybe, MaybeAsync} from "@welshman/lib"
 import {
   Address,
   getIdOrAddress,
@@ -120,7 +120,7 @@ export abstract class EventWriter<Reader extends BaseEventReader> {
     return this
   }
 
-  setProtected(protect: boolean) {
+  setProtected(protect: Maybe<boolean>) {
     this.protectTag = protect ? ["-"] : undefined
 
     return this
