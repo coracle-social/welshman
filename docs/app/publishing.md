@@ -79,10 +79,11 @@ publication.getCompleteUrls()
 publication.getIncompleteUrls()     // relays still pending, or not sent to yet
 publication.getFailedUrls()         // rejected or timed out
 publication.isComplete()            // reached a terminal stage
-publication.getError()              // first relay's rejection or the pipeline's error, or undefined
-
 await publication.settled()         // resolves once it reaches a terminal stage
+await publication.getError()        // once settled: first relay's rejection or the pipeline's error, or undefined
 ```
+
+The URL helpers report the results so far, which is what a view of a publication in progress needs. `getError` waits for the publication to settle, since no error yet doesn't mean it succeeded.
 
 `publication.event` starts as the stamped and hashed event, and the mined and signed versions replace it as they arrive. For a gift wrap, `publication.event` is the rumor and `publication.wrap` is what relays receive. `publication.request` holds the arguments passed to `publish`.
 

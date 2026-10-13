@@ -311,7 +311,7 @@ describe("publisher stages", () => {
 
     expect(publication.state.stage).toBe("failed")
     expect(publication.getFailedUrls()).toEqual([url])
-    expect(publication.getError()).toBe("Error: rejected")
+    expect(await publication.getError()).toBe("Error: rejected")
 
     app.cleanup()
   })

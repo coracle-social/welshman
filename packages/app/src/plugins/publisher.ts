@@ -73,6 +73,8 @@ export abstract class PublishStatusView {
 
   abstract abort(): void
 
+  abstract settled(): Promise<this>
+
   private _subs: Subscriber<this>[] = []
 
   // A settled view never changes again, so its subscribers aren't kept.
@@ -129,7 +131,10 @@ export abstract class PublishStatusView {
     return this.relays.some(relay => this.results[relay] === undefined)
   }
 
-  getError() {
+  // No error yet isn't no error, so this waits for the outcome.
+  async getError() {
+    await this.settled()
+
     return this.relays.map(relay => this.results[relay]).find(result => result?.status === Failure)
       ?.detail
   }
