@@ -43,6 +43,12 @@ describe("BookmarkList", () => {
     expect(list.addresses()).toEqual([address])
     expect(list.topics()).toEqual(["nostr"])
     expect(list.urls()).toEqual([url])
+    expect(list.bookmarks()).toEqual([
+      ["e", noteId],
+      ["a", address],
+      ["t", "nostr"],
+      ["r", url],
+    ])
   })
 
   it("round-trips without duplicating tags and preserves passthrough", async () => {
@@ -75,6 +81,18 @@ describe("BookmarkList", () => {
 
     expect(tagValues(hexTags("e"), tmpl.tags)).toEqual([noteId])
     expect(tagValues(topicTags("t"), tmpl.tags)).toEqual(["nostr"])
+  })
+
+  it("replaces an earlier bookmark of the same value", async () => {
+    const event = await buildEvent(write(BookmarkList).bookmarkPrivately(["e", noteId]), signer)
+    const list = await read(BookmarkList, event, signer)
+    const tmpl = await buildTemplate(
+      write(BookmarkList, list).bookmarkPublicly(["e", noteId, "wss://relay.example.com/"]),
+      signer,
+    )
+
+    expect(tmpl.tags).toEqual([["e", noteId, "wss://relay.example.com/"]])
+    expect(tmpl.content).toBe("")
   })
 
   it("removeBookmark removes by value", async () => {

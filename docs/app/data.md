@@ -52,6 +52,26 @@ await mutes.unmute(pubkey).then(publish)
 await mutes.setMutes({publicTags, privateTags}).then(publish)
 ```
 
+## Bookmarks (NIP-51)
+
+`BookmarkLists` holds kind-10003 bookmark lists keyed by pubkey, and `BookmarkSets` holds kind-30003 bookmark sets, many per author, keyed by address. A set is a named folder of bookmarks. Private entries are NIP-44 encrypted in both.
+
+```typescript
+const bookmarkLists = app.use(BookmarkLists)
+
+bookmarkLists.one(pubkey)                                   // Readable<Maybe<BookmarkListReader>>
+await bookmarkLists.bookmarkPublicly(["e", eventId, relay]).then(publish)
+await bookmarkLists.bookmarkPrivately(["t", "nostr"]).then(publish)
+await bookmarkLists.removeBookmark(eventId).then(publish)
+
+const bookmarkSets = app.use(BookmarkSets)
+
+bookmarkSets.forAuthor(pubkey)                              // Projection<BookmarkSetReader[]>
+await bookmarkSets.loadForAuthor(pubkey)
+await bookmarkSets.create({title: "Reading"}).then(publish)
+await bookmarkSets.update(address, writer => writer.bookmarkPublicly(["e", eventId])).then(publish)
+```
+
 ## Pins (NIP-51)
 
 Kind-10001 pin lists keyed by pubkey. The [Pinboards NIP's `Pins`](#pinboards-pinboards-nip) plugin below is a different kind.

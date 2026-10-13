@@ -1,13 +1,14 @@
 import {describe, it, expect} from "vitest"
 import {noop, sleep} from "@welshman/lib"
 import {Nip01Signer} from "@welshman/signer"
-import {makeEvent, matchFilters, MUTES, ROOMS, RELAYS} from "@welshman/util"
+import {makeEvent, matchFilters, MUTES, NAMED_BOOKMARKS, ROOMS, RELAYS} from "@welshman/util"
 import type {Filter, TrustedEvent} from "@welshman/util"
 import {MockAdapter, AdapterEvent, isRelayEvent} from "@welshman/net"
 import type {ClientMessage, RelayMessage} from "@welshman/net"
 import {App} from "../src/app.js"
 import {User} from "../src/user.js"
 import {MuteLists} from "../src/plugins/muteLists.js"
+import {BookmarkSets} from "../src/plugins/bookmarkSets.js"
 import {RoomLists} from "../src/plugins/roomLists.js"
 
 const RELAY = "wss://relay.example.com/"
@@ -131,6 +132,32 @@ describe("editing the user's own list", () => {
     const command = await plugin.unmute(MUTED)
 
     expect(command.event.tags).toContainEqual(["p", OTHER])
+
+    app.cleanup()
+  })
+
+  it("edits a bookmark set that arrives during the load, keeping its bookmarks", async () => {
+    const set = await signer.sign(
+      makeEvent(NAMED_BOOKMARKS, {
+        tags: [
+          ["d", "reading"],
+          ["title", "Reading"],
+          ["e", "b".repeat(64)],
+        ],
+      }),
+    )
+
+    const {app} = await makeApp([set])
+    const plugin = app.use(BookmarkSets)
+    const address = `${NAMED_BOOKMARKS}:${set.pubkey}:reading`
+
+    plugin.index.$.subscribe(noop)
+
+    const command = await plugin.update(address, writer => writer.setTitle("Later"))
+
+    expect(command.event.tags).toContainEqual(["title", "Later"])
+    expect(command.event.tags).toContainEqual(["e", "b".repeat(64)])
+    expect(command.event.tags).toContainEqual(["d", "reading"])
 
     app.cleanup()
   })

@@ -59,7 +59,7 @@ Lists marked **private** subclass `ListReader` / `ListWriter` and expose the pub
 | `MuteList` | 10000 | NIP-51 | yes | `pubkeys()`, `words()`, `topics()`, `ids()`, `addresses()`, `includes(pk)` | `mutePublicly(pk)`, `mutePrivately(pk)`, `unmute(pk)` |
 | `PinList` | 10001 | NIP-51 | yes | `ids()`, `addresses()` | `pinPublicly(tag)`, `pinPrivately(tag)`, `unpin(value)` |
 | `RelayList` | 10002 | NIP-65 | no | `urls()`, `readUrls()`, `writeUrls()` | `addReadUrl(url)`, `addWriteUrl(url)`, `removeReadUrl(url)`, `removeWriteUrl(url)`, `setReadUrls(urls)`, `setWriteUrls(urls)`, `setTags(tags)` |
-| `BookmarkList` | 10003 | NIP-51 | yes | `ids()`, `addresses()`, `topics()`, `urls()` | `bookmarkPublicly(tag)`, `bookmarkPrivately(tag)`, `removeBookmark(value)` |
+| `BookmarkList` | 10003 | NIP-51 | yes | `bookmarks()`, `ids()`, `addresses()`, `topics()`, `urls()` | `bookmarkPublicly(tag)`, `bookmarkPrivately(tag)`, `removeBookmark(value)` |
 | `CommunityList` | 10004 | NIP-51 | no | `addresses()` | `addCommunity(address, relayHint?)`, `removeCommunity(address)` |
 | `BlockedRelayList` | 10006 | NIP-51 | no | `urls()`, `includes(url)` | `addUrl(url)`, `removeUrl(url)`, `setUrls(urls)` |
 | `SearchRelayList` | 10007 | NIP-51 | no | `urls()`, `includes(url)` | `addUrl(url)`, `removeUrl(url)`, `setUrls(urls)` |
@@ -70,7 +70,7 @@ Lists marked **private** subclass `ListReader` / `ListWriter` and expose the pub
 | `MessagingRelayList` | 10050 | NIP-17 | no | `urls()` | `addUrl(url)`, `removeUrl(url)`, `setUrls(urls)` |
 | `BlossomServerList` | 10063 | Blossom BUD-03 | no | `urls()`, `includes(url)` | `addUrl(url)`, `removeUrl(url)`, `setUrls(urls)` |
 | `RelaySet` | 30002 | NIP-51 | no | `title()`, `description()`, `image()`, `urls()` | `setTitle`, `setDescription`, `setImage`, `addUrl(url)`, `removeUrl(url)`, `setUrls(urls)` |
-| `BookmarkSet` | 30003 | NIP-51 | yes | `title()`, `description()`, `image()`, `ids()`, `addresses()`, `topics()`, `urls()` | `setTitle`, `setDescription`, `setImage`, `bookmarkPublicly(tag)`, `bookmarkPrivately(tag)`, `removeBookmark(value)` |
+| `BookmarkSet` | 30003 | NIP-51 | yes | `title()`, `description()`, `image()`, `bookmarks()`, `ids()`, `addresses()`, `topics()`, `urls()` | `setTitle`, `setDescription`, `setImage`, `bookmarkPublicly(tag)`, `bookmarkPrivately(tag)`, `removeBookmark(value)` |
 
 Each kind exports a reader and writer class (`FollowListReader`/`FollowListWriter`, `MuteListReader`/`MuteListWriter`, …) alongside the `KindFactory` constant (`FollowList`, `MuteList`, …).
 
@@ -118,6 +118,8 @@ const template = await RelaySet.configure({resolver})
   .addUrl("wss://relay.example")
   .renderTemplate()
 ```
+
+**`BookmarkList` (kind 10003).** `bookmarks()` returns every `e`, `a`, `t` and `r` entry, public and private. A value is bookmarked once: `bookmarkPublicly` and `bookmarkPrivately` drop any earlier entry with the same value, so bookmarking it again moves it or updates its relay hint.
 
 **`BookmarkSet` (kind 30003).** A named, addressable bookmark list, which is how NIP-51 expresses a bookmark folder. Its reader and writer extend `BookmarkList`'s, so entries are the same four tag keys and split public and private the same way, and it adds `title`/`description`/`image`. It is parameterized-replaceable, so the writer needs a `d` tag (`setIdentifier()`).
 
