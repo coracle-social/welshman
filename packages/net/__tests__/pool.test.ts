@@ -92,6 +92,26 @@ describe("Pool", () => {
     })
   })
 
+  describe("addSocketPolicy", () => {
+    it("applies to sockets created until it is taken back out", () => {
+      const urls: string[] = []
+      const policy = (socket: Socket) => {
+        urls.push(socket.url)
+
+        return () => undefined
+      }
+
+      const removePolicy = pool.addSocketPolicy(policy)
+
+      pool.get("wss://one.relay/")
+      removePolicy()
+      pool.get("wss://two.relay/")
+
+      expect(urls).toEqual(["wss://one.relay/"])
+      expect(pool.socketPolicies).not.toContain(policy)
+    })
+  })
+
   describe("remove", () => {
     it("should remove and cleanup existing socket", () => {
       const mockSocket = {url: "wss://test.relay/", cleanup: vi.fn()}

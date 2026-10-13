@@ -1,5 +1,7 @@
 import type {Unsubscriber} from "svelte/store"
 import {call} from "@welshman/lib"
+import {isDVMKind, isEphemeralKind} from "@welshman/util"
+import type {TrustedEvent} from "@welshman/util"
 import {Pool, Tracker, Repository, WrapManager} from "@welshman/net"
 import type {NetContext, AdapterFactory} from "@welshman/net"
 import type {User} from "./user.js"
@@ -31,6 +33,7 @@ export interface IApp {
   tracker: Tracker
   repository: Repository
   wrapManager: WrapManager
+  ingestEvent: (event: TrustedEvent, url: string) => void
 }
 
 /**
@@ -80,6 +83,17 @@ export class App implements IApp {
     }
 
     return instance
+  }
+
+  /**
+   * Records an event a relay sent in the tracker and repository, unless it is a DVM or ephemeral
+   * kind. An ingest policy calls it once it has decided the event is valid.
+   */
+  ingestEvent = (event: TrustedEvent, url: string) => {
+    if (!isDVMKind(event.kind) && !isEphemeralKind(event.kind)) {
+      this.tracker.track(event.id, url)
+      this.repository.publish(event)
+    }
   }
 
   onCleanup = (unsubscriber: Unsubscriber) => {

@@ -1,6 +1,7 @@
 import {remove} from "@welshman/lib"
 import {normalizeRelayUrl} from "@welshman/util"
 import {Socket} from "./socket.js"
+import type {SocketPolicy} from "./socket.js"
 import {defaultSocketPolicies} from "./policy.js"
 
 export type PoolSubscription = (socket: Socket) => void
@@ -31,6 +32,15 @@ export class Pool {
     }
 
     return newSocket
+  }
+
+  // Applies to sockets created from now on, until the returned function takes it back out
+  addSocketPolicy(policy: SocketPolicy) {
+    this.socketPolicies.push(policy)
+
+    return () => {
+      this.socketPolicies = remove(policy, this.socketPolicies)
+    }
   }
 
   subscribe(cb: PoolSubscription) {

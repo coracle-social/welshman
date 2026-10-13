@@ -125,7 +125,7 @@ type AppPolicy = (app: IApp) => Unsubscriber
 
 | Policy | What it does |
 |---|---|
-| `appPolicyIngest` | Verifies events received on any socket (skipping DVM and ephemeral kinds) and writes them to the `repository` and `tracker`, which populates every repository-backed store. |
+| `appPolicyIngest` | Verifies events received on any socket and passes them to `app.ingestEvent`, which skips DVM and ephemeral kinds and writes the rest to the `repository` and `tracker`. That populates every repository-backed store. A custom ingest policy can call `app.ingestEvent` after its own check. |
 | `appPolicyRelayStats` | Pipes socket activity into the [`RelayStats`](./routing#relay-quality) store. |
 | `appPolicyNotify` | Pipes `NOTIFY` messages into the [`Notify`](./data#relay-notifications) store. |
 | `appPolicyWraps` | Enqueues existing and newly-arriving gift-wrap events for unwrapping. |

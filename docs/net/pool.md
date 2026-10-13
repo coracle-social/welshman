@@ -10,6 +10,7 @@
 **Methods:**
 - `has(url)` - Checks if a socket exists for the given URL
 - `get(url)` - Gets or creates a socket for the given URL
+- `addSocketPolicy(policy)` - Adds a policy for sockets created from then on; returns a function that removes it
 - `subscribe(callback)` - Subscribes to new socket creation events; returns an unsubscriber
 - `remove(url)` - Removes and cleans up a socket
 - `clear()` - Removes all sockets from the pool

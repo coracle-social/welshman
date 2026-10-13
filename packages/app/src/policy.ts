@@ -1,6 +1,6 @@
 import type {Unsubscriber} from "svelte/store"
 import {on, noop, always, randomId} from "@welshman/lib"
-import {WRAP, isDVMKind, isEphemeralKind, verifyEvent} from "@welshman/util"
+import {WRAP, verifyEvent} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
 import {SocketEvent, isRelayEvent, makeSocketPolicyAuth} from "@welshman/net"
 import type {RelayMessage, Socket} from "@welshman/net"
@@ -39,20 +39,12 @@ export const makeAppPolicyAuth =
       return noop
     }
 
-    const policy = makeSocketPolicyAuth({
-      sign: app.user.sign,
-      shouldAuth: socket => shouldAuth(socket, app),
-    })
-
-    app.pool.socketPolicies.push(policy)
-
-    return () => {
-      const index = app.pool.socketPolicies.indexOf(policy)
-
-      if (index !== -1) {
-        app.pool.socketPolicies.splice(index, 1)
-      }
-    }
+    return app.pool.addSocketPolicy(
+      makeSocketPolicyAuth({
+        sign: app.user.sign,
+        shouldAuth: socket => shouldAuth(socket, app),
+      }),
+    )
   }
 
 export const appPolicyAuthNever = makeAppPolicyAuth(always(false))
@@ -68,22 +60,16 @@ export const appPolicyAuthUnlessBlocked = makeAppPolicyAuth((socket, app) => {
 })
 
 /**
- * Ingests every event received on any socket into the app's repository. The
+ * Ingests every validly signed event received on any socket into the app's repository. The
  * net layer doesn't do this for us, and it's how all the repository-backed
  * collections (and gift-wrap unwrapping) get populated.
  */
 export const appPolicyIngest: AppPolicy = app =>
   app.pool.subscribe(socket => {
     const onReceive = (message: RelayMessage) => {
-      if (!isRelayEvent(message)) return
-
-      const event = message[2]
-
-      if (isDVMKind(event.kind) || isEphemeralKind(event.kind)) return
-      if (!verifyEvent(event)) return
-
-      app.tracker.track(event.id, socket.url)
-      app.repository.publish(event)
+      if (isRelayEvent(message) && verifyEvent(message[2])) {
+        app.ingestEvent(message[2], socket.url)
+      }
     }
 
     socket.on(SocketEvent.Receive, onReceive)
