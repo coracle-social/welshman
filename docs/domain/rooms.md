@@ -110,6 +110,7 @@ These are scoped to a room by the `h` tag.
 |---|---|---|---|---|
 | `RoomCreate` | 9007 | create a room | — | requires `h` |
 | `RoomDelete` | 9008 | delete a room | — | requires `h` |
+| `RoomCreateInvite` | 9009 | create an invite code | `code()` | `setCode(code)`; requires `h` |
 | `RoomDeleteEvent` | 9005 | delete events from a room | `ids()` | `addId(id)`, `setIds(ids)`; requires `h` |
 | `RoomJoin` | 9021 | request to join | `claim()` | `setClaim(claim)`; requires `h` |
 | `RoomLeave` | 9022 | leave a room | — | requires `h` |
@@ -140,7 +141,7 @@ const create = app.use(Domain).writer(RoomCreate).setRoom(relayUrl, roomId)
 await app.use(Domain).command(create).then(cmd => cmd.publish())
 ```
 
-The `RoomCreate`, `RoomDelete`, `RoomDeleteEvent`, `RoomLeave`, `RoomEdit`, `RoomJoin`, and `RoomUpdatePins` writers throw from `validate()` if no `h` tag is set, so call `setRoom(relayUrl, roomId)` first.
+The `RoomCreate`, `RoomDelete`, `RoomDeleteEvent`, `RoomCreateInvite`, `RoomLeave`, `RoomEdit`, `RoomJoin`, and `RoomUpdatePins` writers throw from `validate()` if no `h` tag is set, so call `setRoom(relayUrl, roomId)` first.
 
 ## Publishing to the room relay
 

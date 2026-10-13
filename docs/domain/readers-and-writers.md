@@ -276,7 +276,7 @@ A kind can also declare that it requires explicit relays by overriding the reado
 readonly requiresRelays = true
 ```
 
-`validate()` then refuses to render until `forcedRoutes` is set. The kinds that set this are all NIP-29 room ops and state, all relay-management ops and state, and the NIP-C7 chat kind: `RoomCreate`, `RoomEdit`, `RoomDelete`, `RoomDeleteEvent`, `RoomJoin`, `RoomLeave`, `RoomAddMember`, `RoomRemoveMember`, `RoomMembers`, `RoomAdmins`, `RoomMeta`, `RoomPins`, `RoomUpdatePins`, `RoomCreatePermission`, `RelayJoin`, `RelayLeave`, `RelayInvite`, `RelayAddMember`, `RelayRemoveMember`, `RelayRole`, `RelayMembers`, and `Message`.
+`validate()` then refuses to render until `forcedRoutes` is set. The kinds that set this are all NIP-29 room ops and state, all relay-management ops and state, and the NIP-C7 chat kind: `RoomCreate`, `RoomEdit`, `RoomDelete`, `RoomDeleteEvent`, `RoomCreateInvite`, `RoomJoin`, `RoomLeave`, `RoomAddMember`, `RoomRemoveMember`, `RoomMembers`, `RoomAdmins`, `RoomMeta`, `RoomPins`, `RoomUpdatePins`, `RoomCreatePermission`, `RelayJoin`, `RelayLeave`, `RelayInvite`, `RelayAddMember`, `RelayRemoveMember`, `RelayRole`, `RelayMembers`, and `Message`.
 
 ## EventQuery
 

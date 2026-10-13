@@ -126,6 +126,7 @@ export const ROOM_DELETE_EVENT = 9005
 export const ROOM_EDIT_STATUS = 9006
 export const ROOM_CREATE = 9007
 export const ROOM_DELETE = 9008
+export const ROOM_CREATE_INVITE = 9009
 export const ROOM_UPDATE_PINS = 9010
 export const ROOM_JOIN = 9021
 export const ROOM_LEAVE = 9022
