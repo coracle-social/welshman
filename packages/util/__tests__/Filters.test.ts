@@ -117,6 +117,33 @@ describe("Filters", () => {
       expect(result).toHaveLength(1)
       expect(result[0]).toMatchObject({limit: 10, since: 1000, until: 2000, search: "test"})
     })
+
+    it("should combine filters that all ask for no stored events", () => {
+      const filters = [
+        {kinds: [1], limit: 0},
+        {kinds: [7], limit: 0},
+      ]
+      const result = unionFilters(filters)
+      expect(result).toHaveLength(1)
+      expect(result[0]).toMatchObject({kinds: [1, 7], limit: 0})
+    })
+
+    it("should keep a limit of 0 out of an unlimited filter", () => {
+      const filters = [{kinds: [1], limit: 0}, {kinds: [7]}]
+      const result = unionFilters(filters)
+      expect(result).toHaveLength(2)
+      expect(result.find(f => f.limit === 0)).toMatchObject({kinds: [1]})
+      expect(result.find(f => f.limit === undefined)).toMatchObject({kinds: [7]})
+    })
+
+    it("should isolate each positive limit", () => {
+      const filters = [
+        {kinds: [1], limit: 10},
+        {kinds: [7], limit: 10},
+      ]
+      const result = unionFilters(filters)
+      expect(result).toHaveLength(2)
+    })
   })
 
   describe("intersectFilters", () => {

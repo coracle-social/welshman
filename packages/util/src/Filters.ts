@@ -82,7 +82,7 @@ export const calculateFilterGroup = ({since, until, limit, search, ...filter}: F
 
   if (since) group.push(`since:${since}`)
   if (until) group.push(`until:${until}`)
-  if (limit) group.push(`limit:${randomId()}`)
+  if (limit !== undefined) group.push(limit === 0 ? "limit:0" : `limit:${randomId()}`)
   if (search) group.push(`search:${search}`)
 
   return group.sort().join("-")

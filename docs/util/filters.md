@@ -137,7 +137,19 @@ const filters = [
 ];
 
 const combined = unionFilters(filters);
+```
 
+A filter carrying a positive `limit` is never merged with another, so a batch of per-key filters opts itself out of merging by carrying one. A `limit` of 0 asks for no stored events at all, and filters carrying one merge with each other and with nothing else.
+
+```typescript
+unionFilters([{kinds: [1], limit: 0}, {kinds: [7], limit: 0}]);
+// Returns: [{ kinds: [1, 7], limit: 0 }]
+
+unionFilters([{kinds: [1], limit: 0}, {kinds: [7]}]);
+// Returns: [{ kinds: [1], limit: 0 }, { kinds: [7] }]
+```
+
+```typescript
 // Intersect filter groups
 const group1 = [{ kinds: [1, 6] }];
 const group2 = [{ authors: ['abc...', 'def...'] }];
