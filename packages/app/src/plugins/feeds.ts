@@ -38,7 +38,7 @@ export class Feeds extends DerivedPlugin<FeedReader> {
   }
 
   fetch(address: string, relayHints: string[] = []) {
-    const {pubkey, identifier} = Address.from(address)
+    const {pubkey, identifier = ""} = Address.from(address)
 
     return this.app
       .use(Network)

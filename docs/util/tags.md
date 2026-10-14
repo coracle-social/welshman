@@ -51,6 +51,8 @@ tagValue(spec, tags): T | undefined
 
 `tagValueMatcher(spec, value)` narrows that predicate to one value, compared after normalization, so a relay tagged `wss://nos.lol` matches `wss://nos.lol/`.
 
+`getRelayHints(tag)` reads the relay hint a tag naming an event, address or person carries after its value. It returns `[url]` when the hint is a relay url and `[]` otherwise, since hints are optional and often junk.
+
 ## Example
 
 ```typescript
@@ -70,4 +72,4 @@ const title = tagValue(tagSpec("title"), event.tags)    // string | undefined
 
 ## See also
 
-Thread-reference helpers are kind-specific and live in [`@welshman/domain`](../domain/content): `getReplyTags`/`getReplyTagValues` (NIP-10, on kind 1) and `getCommentTags`/`getCommentTagValues` (NIP-22, on kind 1111).
+Threading is kind-specific and lives on the readers in [`@welshman/domain`](../domain/content): `NoteReader` (NIP-10, kind 1) and `CommentReader` (NIP-22, kind 1111) each read a reply's `root()` and `parent()` as an `EventRef`.

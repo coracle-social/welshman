@@ -93,21 +93,21 @@ describe("Address", () => {
   describe("fromEvent", () => {
     it("should create an Address from an event with d tag", () => {
       const event = {
-        kind: 1,
+        kind: 30023,
         pubkey: pub,
         tags: [["d", identifier]],
       }
 
       const address = Address.fromEvent(event)
 
-      expect(address.kind).toBe(1)
+      expect(address.kind).toBe(30023)
       expect(address.pubkey).toBe(pub)
       expect(address.identifier).toBe(identifier)
     })
 
     it("should create an Address from an event without d tag", () => {
       const event = {
-        kind: 1,
+        kind: 30023,
         pubkey: pub,
         tags: [],
       }
@@ -115,6 +115,19 @@ describe("Address", () => {
       const address = Address.fromEvent(event)
 
       expect(address.identifier).toBe("")
+    })
+
+    it("should leave the identifier off an event that isn't replaceable", () => {
+      const event = {
+        kind: 1,
+        pubkey: pub,
+        tags: [["d", identifier]],
+      }
+
+      const address = Address.fromEvent(event)
+
+      expect(address.identifier).toBeUndefined()
+      expect(address.toString()).toBe(`1:${pub}:`)
     })
 
     it("should accept optional relays", () => {
@@ -164,12 +177,12 @@ describe("Address", () => {
   describe("getAddress utility", () => {
     it("should get address string from event", () => {
       const event = {
-        kind: 1,
+        kind: 30023,
         pubkey: pub,
         tags: [["d", identifier]],
       }
 
-      expect(getAddress(event)).toBe(`1:${pub}:${identifier}`)
+      expect(getAddress(event)).toBe(`30023:${pub}:${identifier}`)
     })
 
     it("should handle event without d tag", () => {

@@ -1,16 +1,28 @@
-import {spec} from "@welshman/lib"
-import {PIN, matchTag, tagSpec, tagValue, tagValues, topicTags} from "@welshman/util"
+import {isHex32, spec} from "@welshman/lib"
+import type {Maybe} from "@welshman/lib"
+import {
+  PIN,
+  Address,
+  EventRef,
+  addressTags,
+  hexTags,
+  getRelayHints,
+  matchTag,
+  tagSpec,
+  tagValue,
+  tagValues,
+  topicTags,
+} from "@welshman/util"
 import {EventReader} from "../core/EventReader.js"
 import {EventWriter} from "../core/EventWriter.js"
 import {EventQuery} from "../core/EventQuery.js"
 import {KindFactory} from "../core/Kind.js"
 
-// A pin references exactly one piece of content: a nostr event (`e`), an
-// addressable event (`a`), or an external id (`i`, with an optional `k` kind).
-export type PinReference =
-  | {type: "event"; id: string; relay?: string}
-  | {type: "address"; address: string; relay?: string}
-  | {type: "external"; id: string; kind?: string}
+// A NIP-73 external content id, such as a url or an isbn, with the kind its `k` tag names.
+export type ExternalRef = {external: string; kind?: string}
+
+// A pin references exactly one piece of content: a nostr event by id (`e`) or address (`a`), or an external id (`i`).
+export type PinReference = EventRef | ExternalRef
 
 const REFERENCE_KEYS = ["e", "a", "i", "k"]
 
@@ -28,18 +40,24 @@ export class PinReader extends EventReader {
     return this.boards().length === 0
   }
 
-  reference(): PinReference | undefined {
-    const e = matchTag(tagSpec("e"), this.event.tags)
-
-    if (e) return {type: "event", id: e[1], relay: e[2]}
-
-    const a = matchTag(tagSpec("a"), this.event.tags)
-
-    if (a) return {type: "address", address: a[1], relay: a[2]}
-
+  // Tags from another client may be malformed, so an id or an address pubkey that isn't hex is dropped.
+  reference() {
+    const e = matchTag(hexTags("e"), this.event.tags)
+    const a = matchTag(addressTags("a"), this.event.tags)
     const i = matchTag(tagSpec("i"), this.event.tags)
+    let reference: Maybe<PinReference>
 
-    if (i) return {type: "external", id: i[1], kind: tagValue(tagSpec("k"), this.event.tags)}
+    if (e) {
+      reference = new EventRef({id: e[1], relays: getRelayHints(e)})
+    } else if (a && isHex32(Address.from(a[1]).pubkey)) {
+      reference = EventRef.fromAddress(Address.from(a[1], getRelayHints(a)))
+    } else if (i) {
+      const kind = tagValue(tagSpec("k"), this.event.tags)
+
+      reference = {external: i[1], kind}
+    }
+
+    return reference
   }
 
   title() {
@@ -78,13 +96,19 @@ export class PinWriter extends EventWriter<PinReader> {
     return kind ? this.addTags(["k", kind]) : this
   }
 
+  // An address names whichever version is current, so a reference carrying one pins by it.
   setReference(reference: PinReference) {
-    if (reference.type === "event") {
-      this.setEvent(reference.id, reference.relay)
-    } else if (reference.type === "address") {
-      this.setAddress(reference.address, reference.relay)
+    if (reference instanceof EventRef) {
+      const address = reference.getAddress()
+      const relay = reference.relays[0]
+
+      if (address) {
+        this.setAddress(address.toString(), relay)
+      } else if (reference.id) {
+        this.setEvent(reference.id, relay)
+      }
     } else {
-      this.setExternal(reference.id, reference.kind)
+      this.setExternal(reference.external, reference.kind)
     }
 
     return this

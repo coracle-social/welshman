@@ -1,4 +1,6 @@
 import {decode, naddrEncode} from "nostr-tools/nip19"
+import {isReplaceableKind} from "./Kinds.js"
+import {tagSpec, tagValue} from "./Tags.js"
 
 // Define this locally to avoid circular dependencies
 type AddressableEvent = {
@@ -11,7 +13,7 @@ export class Address {
   constructor(
     readonly kind: number,
     readonly pubkey: string,
-    readonly identifier: string,
+    readonly identifier?: string,
     readonly relays: string[] = [],
   ) {}
 
@@ -43,15 +45,18 @@ export class Address {
     return new Address(kind, pubkey, identifier, relays)
   }
 
+  // Only a replaceable event has an identifier, and one with no d tag is addressed by "".
   static fromEvent(event: AddressableEvent, relays: string[] = []) {
-    const identifier = event.tags.find(t => t[0] === "d")?.[1] || ""
+    const identifier = isReplaceableKind(event.kind)
+      ? (tagValue(tagSpec("d"), event.tags) ?? "")
+      : undefined
 
     return new Address(event.kind, event.pubkey, identifier, relays)
   }
 
-  toString = () => `${this.kind}:${this.pubkey}:${this.identifier}`
+  toString = () => `${this.kind}:${this.pubkey}:${this.identifier ?? ""}`
 
-  toNaddr = () => naddrEncode(this)
+  toNaddr = () => naddrEncode({...this, identifier: this.identifier ?? ""})
 }
 
 // Utils

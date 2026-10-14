@@ -68,6 +68,7 @@ export default defineConfig({
           items: [
             {text: "Kinds", link: "/util/kinds"},
             {text: "Address", link: "/util/address"},
+            {text: "Event References", link: "/util/event-ref"},
             {text: "Links", link: "/util/links"},
             {text: "Events", link: "/util/events"},
             {text: "Filters", link: "/util/filters"},

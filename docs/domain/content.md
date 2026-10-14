@@ -16,7 +16,7 @@ Unless a kind says otherwise, writers route to the **author's outbox plus every 
 
 ## Note (kind 1)
 
-A NIP-01 short text note. The reader adds nothing beyond the base getters; the writer adds NIP-10 reply threading.
+A NIP-01 short text note, threaded with NIP-10. The reader reads a reply's thread root and parent as [`EventRef`](../util/event-ref)s, merging the `e` and `a` tags that name one event. It uses the `root` and `reply` markers, and reads unmarked `e` tags by position, the first naming the root and the last the parent. A direct reply marks only the root, which is then its parent too. Both are `undefined` for a note that isn't a reply.
 
 ```typescript
 import {Note} from "@welshman/domain"
@@ -24,6 +24,8 @@ import {Note} from "@welshman/domain"
 const note = Note.configure(context).reader(event).parse()
 note.content()   // event.content
 note.author()    // event.pubkey
+note.root()      // EventRef | undefined — the thread root
+note.parent()    // EventRef | undefined — the note it answers
 
 // A fresh note...
 const template = await Note.configure(context)
@@ -31,8 +33,8 @@ const template = await Note.configure(context)
   .setContent("gm")
   .renderTemplate()
 
-// ...or a reply — setParent(parentEvent) p-tags the parent's participants and
-// e/a-tags the parent (and thread root) with NIP-10 markers and relay hints.
+// ...or a reply — setParent(parentEvent) p-tags the parent's participants and the
+// root's author, and e/a-tags the parent (and thread root) with NIP-10 markers and relay hints.
 await Note.configure(context)
   .writer()
   .setContent("well said")
@@ -162,15 +164,14 @@ const template = await DirectMessage.configure(context)
 
 ## Comment (kind 1111)
 
-NIP-22 comments distinguish the **thread root** (uppercase `E`/`A`/`K`/`P` tags) from the **immediate parent** (lowercase `e`/`a`/`k`/`p`). Both are read as a `CommentRef` (`{id?, address?, kind?, pubkey?}`).
+NIP-22 comments distinguish the **thread root** (uppercase `E`/`A`/`K`/`P` tags) from the **immediate parent** (lowercase `e`/`a`/`k`/`p`). Both are read as an [`EventRef`](../util/event-ref), with relay hints from the `E`/`A` (or `e`/`a`) tags and the pubkey from `P`, falling back to the one an `E` tag carries. `K` is free text for an external root, so `kind` is left out when it is not a number. A comment on external content names no event, so its `root()` or `parent()` is `undefined`.
 
 ```typescript
 import {Comment} from "@welshman/domain"
-import type {CommentRef} from "@welshman/domain"
 
 const comment = Comment.configure(context).reader(event).parse()
-comment.root()     // CommentRef — uppercase tags (thread root)
-comment.parent()   // CommentRef — lowercase tags (immediate parent)
+comment.root()     // EventRef | undefined — uppercase tags (thread root)
+comment.parent()   // EventRef | undefined — lowercase tags (immediate parent)
 
 // Set refs explicitly...
 const template = await Comment.configure(context)
@@ -334,7 +335,7 @@ await Pinboard.configure(context)
   .renderTemplate()
 ```
 
-A `Pin` references exactly one item — a nostr event (`e`), an addressable event (`a`), or an external id (`i` + optional `k` per NIP-73) — exposed as a discriminated `PinReference`. It can belong to multiple boards via `A` tags; a pin with none is a profile pin. Its `content` is an optional comment. Kind 39067 is parameterized-replaceable, so each pin needs its own unique `d` tag (`setIdentifier()`), or every pin from the same author would collide at the same address.
+A `Pin` references exactly one item — a nostr event (`e`), an addressable event (`a`), or an external id (`i` + optional `k` per NIP-73). `reference()` returns a `PinReference`, which is an [`EventRef`](../util/event-ref) for an event or an `ExternalRef` (`{external, kind?}`) for anything else; an id or address pubkey that isn't hex is dropped. It can belong to multiple boards via `A` tags; a pin with none is a profile pin. Its `content` is an optional comment. Kind 39067 is parameterized-replaceable, so each pin needs its own unique `d` tag (`setIdentifier()`), or every pin from the same author would collide at the same address.
 
 ```typescript
 import {Pin} from "@welshman/domain"
@@ -342,7 +343,7 @@ import {Pin} from "@welshman/domain"
 const pin = Pin.configure(context).reader(event).parse()
 pin.boards()         // "A" tag values (board coordinates)
 pin.isProfilePin()   // true when there are no boards
-pin.reference()      // {type: "event"|"address"|"external", ...} | undefined
+pin.reference()      // EventRef | {external, kind?} | undefined
 pin.title()          // custom pin "title" tag value
 pin.topics()         // t-tag values
 
@@ -355,7 +356,7 @@ await Pin.configure(context)
   .renderTemplate()
 ```
 
-`setEvent`/`setAddress`/`setExternal` each replace any prior reference. `validate()` throws if none of `e`/`a`/`i` is present.
+`setEvent`/`setAddress`/`setExternal` each replace any prior reference, and `setReference(reference)` writes a `PinReference`: an `a` tag for an `EventRef` with an address, an `e` tag for one with only an id, and `i`/`k` for an external one. `validate()` throws if none of `e`/`a`/`i` is present.
 
 ## Highlight (kind 9802)
 

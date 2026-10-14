@@ -1,5 +1,5 @@
 import {describe, it, expect} from "vitest"
-import {PIN, NOTE} from "@welshman/util"
+import {PIN, NOTE, EventRef} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
 import {Pin} from "../src/kinds/Pin"
 import {buildTemplate, read, write} from "./helpers.js"
@@ -39,7 +39,8 @@ describe("Pin", () => {
 
     expect(reader.boards()).toEqual([board])
     expect(reader.isProfilePin()).toBe(false)
-    expect(reader.reference()).toEqual({type: "event", id: eventId, relay})
+    expect(reader.reference()).toBeInstanceOf(EventRef)
+    expect(reader.reference()).toMatchObject({id: eventId, relays: [relay]})
     expect(reader.content()).toBe("Sunrise at Mt. Fuji")
   })
 
@@ -54,7 +55,10 @@ describe("Pin", () => {
       }),
     )
 
-    expect(reader.reference()).toEqual({type: "address", address, relay})
+    const reference = reader.reference()
+
+    expect(reference).toMatchObject({kind: 30023, identifier: "tokyo-guide", relays: [relay]})
+    expect(reference instanceof EventRef && reference.getAddress()?.toString()).toBe(address)
   })
 
   it("reads an external reference with its kind", async () => {
@@ -70,7 +74,7 @@ describe("Pin", () => {
       }),
     )
 
-    expect(reader.reference()).toEqual({type: "external", id: "isbn:9784805311981", kind: "isbn"})
+    expect(reader.reference()).toEqual({external: "isbn:9784805311981", kind: "isbn"})
     expect(reader.title()).toBe("Japan Travel Guide")
   })
 
@@ -119,22 +123,45 @@ describe("Pin", () => {
     expect(tmpl.tags).toContainEqual(["k", "isbn"])
   })
 
+  it("drops an id that isn't hex", async () => {
+    const reader = await read(
+      Pin,
+      makeEvent({
+        tags: [
+          ["e", "not-an-id"],
+          ["i", "https://example.com/"],
+        ],
+      }),
+    )
+
+    expect(reader.reference()).toEqual({external: "https://example.com/", kind: undefined})
+  })
+
   it("setReference writes whichever reference it's given", async () => {
     const address = `30023:${eventId}:article`
     const byEvent = await buildTemplate(
-      write(Pin).setIdentifier("id1").setReference({type: "event", id: eventId, relay}),
-    )
-    const byAddress = await buildTemplate(
-      write(Pin).setIdentifier("id1").setReference({type: "address", address}),
-    )
-    const byExternal = await buildTemplate(
       write(Pin)
         .setIdentifier("id1")
-        .setReference({type: "external", id: "isbn:9784805311981", kind: "isbn"}),
+        .setReference(new EventRef({id: eventId, relays: [relay]})),
+    )
+    const byAddress = await buildTemplate(
+      write(Pin).setIdentifier("id1").setReference(EventRef.fromString(address)),
+    )
+    const byBoth = await buildTemplate(
+      write(Pin)
+        .setIdentifier("id1")
+        .setReference(
+          new EventRef({id: eventId, kind: 30023, pubkey: eventId, identifier: "article"}),
+        ),
+    )
+    const byExternal = await buildTemplate(
+      write(Pin).setIdentifier("id1").setReference({external: "isbn:9784805311981", kind: "isbn"}),
     )
 
     expect(byEvent.tags).toContainEqual(["e", eventId, relay])
     expect(byAddress.tags).toContainEqual(["a", address])
+    expect(byBoth.tags).toContainEqual(["a", address])
+    expect(byBoth.tags.some(tag => tag[0] === "e")).toBe(false)
     expect(byExternal.tags).toContainEqual(["i", "isbn:9784805311981"])
     expect(byExternal.tags).toContainEqual(["k", "isbn"])
   })

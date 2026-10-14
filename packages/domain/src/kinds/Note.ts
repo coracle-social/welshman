@@ -1,15 +1,17 @@
-import {nth, nthEq, mapVals, uniq} from "@welshman/lib"
+import {isHex32, nthEq, removeUndefined, uniq} from "@welshman/lib"
 import {
   NOTE,
-  hexTags,
-  matchTags,
-  tagValues,
+  EventRef,
+  addressTags,
   getAddress,
+  getRelayHints,
+  hexTags,
   isReplaceable,
-  isRelayUrl,
   isShareableRelayUrl,
+  matchTags,
   outbox,
   relays,
+  tagValues,
 } from "@welshman/util"
 import type {TrustedEvent, RelaySelection} from "@welshman/util"
 import {EventReader} from "../core/EventReader.js"
@@ -17,75 +19,73 @@ import {EventWriter} from "../core/EventWriter.js"
 import {EventQuery} from "../core/EventQuery.js"
 import {KindFactory} from "../core/Kind.js"
 
-// NIP-10 reply threading tags, split into roots, replies, and mentions by their
-// markers (or positionally when unmarked). `q` tags are always mentions.
-export const getReplyTags = (tags: string[][]) => {
-  const validTags = tags.filter(t => ["a", "e", "q"].includes(t[0]))
-  const mentionTags = validTags.filter(nthEq(0, "q"))
-  const roots: string[][] = []
-  const replies: string[][] = []
-  const mentions: string[][] = []
+// An e tag carries its author after its hint and marker, where an a tag carries one in its address.
+const toRef = (tag: string[]) =>
+  tag[0] === "a"
+    ? EventRef.fromString(tag[1], getRelayHints(tag))
+    : new EventRef({
+        id: tag[1],
+        pubkey: isHex32(tag[4] ?? "") ? tag[4] : undefined,
+        relays: getRelayHints(tag),
+      })
 
-  const dispatchTags = (thisTags: string[][]) =>
-    thisTags.forEach((t: string[], i: number) => {
-      if (t[3] === "root") {
-        if (validTags.filter(nthEq(3, "reply")).length === 0) {
-          replies.push(t)
-        } else {
-          roots.push(t)
-        }
-      } else if (t[3] === "reply") {
-        replies.push(t)
-      } else if (t[3] === "mention") {
-        mentions.push(t)
-      } else if (i === thisTags.length - 1) {
-        replies.push(t)
-      } else if (i === 0) {
-        roots.push(t)
-      } else {
-        mentions.push(t)
-      }
-    })
+// The e and a tags a reply gives one event read as one reference to it.
+const readRef = (tags: string[][]) =>
+  tags.length > 0 ? tags.map(toRef).reduce(EventRef.merge) : undefined
 
-  // Add different types separately so positional logic works
-  dispatchTags(validTags.filter(nthEq(0, "e")))
-  dispatchTags(validTags.filter(nthEq(0, "a")).filter(t => Boolean(t[3])))
-  mentionTags.forEach((t: string[]) => mentions.push(t))
+// NIP-01 kind-1 short text note, threaded by its NIP-10 e and a tags.
+export class NoteReader extends EventReader {
+  // An older client leaves e tags unmarked, the first naming the root and the last the parent.
+  private threadTags() {
+    const eTags = matchTags(hexTags("e"), this.event.tags)
+    const tags = [...eTags, ...matchTags(addressTags("a"), this.event.tags)]
+    const roots = tags.filter(nthEq(3, "root"))
+    const replies = tags.filter(nthEq(3, "reply"))
 
-  return {roots, replies, mentions}
+    if (roots.length > 0 || replies.length > 0) {
+      return {roots, replies}
+    }
+
+    const positional = eTags.filter(t => t[3] !== "mention")
+
+    return {
+      roots: positional.length > 1 ? positional.slice(0, 1) : [],
+      replies: positional.slice(-1),
+    }
+  }
+
+  root() {
+    return readRef(this.threadTags().roots)
+  }
+
+  // A direct reply marks only the root, which is then also the note it answers.
+  parent() {
+    const {roots, replies} = this.threadTags()
+
+    return readRef(replies) ?? readRef(roots)
+  }
 }
 
-export const getReplyTagValues = (tags: string[][]) =>
-  mapVals(tags => tags.map(nth(1)), getReplyTags(tags))
-
-// NIP-01 kind-1 short text note.
-export class NoteReader extends EventReader {}
-
 export class NoteWriter extends EventWriter<NoteReader> {
-  // NIP-10 reply threading: p-tag the parent's participants, then e/a-tag the
-  // parent (and thread root) with the appropriate markers and relay hints.
+  // NIP-10 reply threading: p-tag the parent's participants and the root's author, then
+  // e/a-tag the parent (and thread root) with the appropriate markers and relay hints.
   setParent(event: TrustedEvent) {
-    for (const pubkey of uniq([event.pubkey, ...tagValues(hexTags("p"), event.tags)])) {
+    // A note that marks no root answers the root itself, or is the root.
+    const reader = event.kind === NOTE ? new NoteReader(NOTE, this.context, event) : undefined
+    const root = reader?.root() ?? reader?.parent()
+    const mark = root ? "reply" : "root"
+    const participants = removeUndefined([
+      event.pubkey,
+      root?.pubkey,
+      ...tagValues(hexTags("p"), event.tags),
+    ])
+
+    for (const pubkey of uniq(participants)) {
       this.addMention(pubkey)
     }
 
-    const {roots, replies} = getReplyTags(event.tags)
-    const parents = roots.length > 0 ? roots : replies
-    const mark = parents.length > 0 ? "reply" : "root"
-
-    // If the parent carried roots use them, otherwise fall back to its replies.
-    for (const [k, id, originalHint = "", , pubkey = ""] of parents) {
-      if (isShareableRelayUrl(originalHint)) {
-        this.addTags([k, id, originalHint, "root", pubkey])
-      } else {
-        const tag = [k, id, "", "root", pubkey]
-
-        this.addTags(tag)
-
-        this.hint(...this.eventRootsSelections(event)).then(url => {
-          tag[2] = url
-        })
-      }
+    if (root) {
+      this.addRootTags(event, root)
     }
 
     const eTag = ["e", event.id, "", mark, event.pubkey]
@@ -109,20 +109,47 @@ export class NoteWriter extends EventWriter<NoteReader> {
     return this
   }
 
-  // Relay selections for a reply's thread root: the roots' and mentions' authors
-  // plus any relay hints already present on those tags.
-  private eventRootsSelections(event: TrustedEvent): RelaySelection[] {
-    const {roots} = getReplyTags(event.tags)
-    const mentions = matchTags(hexTags("p"), event.tags)
-    const authors = roots.map(nth(3)).filter(p => p?.length === 64)
-    const others = mentions.map(nth(1)).filter(p => p?.length === 64)
-    const relayUrls = uniq([...roots, ...mentions].map(nth(2)).filter(r => r && isRelayUrl(r)))
+  // A root keeps a hint the parent already gave it, and is otherwise looked for where it is likely to be.
+  private addRootTags(parent: TrustedEvent, root: EventRef) {
+    const address = root.getAddress()?.toString()
+    const hint = root.relays.find(isShareableRelayUrl)
+    const pubkey = root.pubkey ?? ""
+    const tags: string[][] = []
 
-    return [
-      ...authors.map(pubkey => outbox(pubkey, 10)),
-      ...others.map(pubkey => outbox(pubkey)),
-      ...relays(relayUrls),
-    ]
+    if (root.id) {
+      tags.push(["e", root.id, "", "root", pubkey])
+    }
+
+    if (address) {
+      tags.push(["a", address, "", "root", pubkey])
+    }
+
+    for (const tag of tags) {
+      this.addTags(tag)
+
+      if (hint) {
+        tag[2] = hint
+      } else {
+        this.hint(...this.rootSelections(parent, root)).then(url => {
+          tag[2] = url
+        })
+      }
+    }
+  }
+
+  // The root's author, the parent's participants, and any relays their tags hint at.
+  private rootSelections(parent: TrustedEvent, root: EventRef): RelaySelection[] {
+    const mentions = matchTags(hexTags("p"), parent.tags)
+    const hints = uniq([...root.relays, ...mentions.flatMap(getRelayHints)])
+    const selections: RelaySelection[] = []
+
+    if (root.pubkey) {
+      selections.push(outbox(root.pubkey, 10))
+    }
+
+    selections.push(...mentions.map(tag => outbox(tag[1])), ...relays(hints))
+
+    return selections
   }
 }
 

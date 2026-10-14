@@ -6,6 +6,7 @@ import {
   msatsTags,
   topicTags,
   addressTags,
+  getRelayHints,
   relayTags,
   urlTags,
   matchTag,
@@ -140,6 +141,18 @@ describe("Tags", () => {
       expect(matchTags(msatsTags("amount"), t)).toHaveLength(1)
       expect(tagValues(msatsTags("amount"), t)).toEqual([21000])
       expect(tagValue(msatsTags("amount"), [["amount", "21000.9"]])).toBeUndefined()
+    })
+  })
+
+  describe("getRelayHints", () => {
+    it("reads the relay url after a tag's value, and nothing else", () => {
+      expect(getRelayHints(["e", eventId, "wss://relay.example.com/"])).toEqual([
+        "wss://relay.example.com/",
+      ])
+      expect(getRelayHints(["e", eventId, "junk"])).toEqual([])
+      expect(getRelayHints(["e", eventId])).toEqual([])
+      expect(getRelayHints(["p", pubkey, "", "jack.dev"])).toEqual([])
+      expect(getRelayHints(["a", `30023:${pubkey}:me@relay.example.com`])).toEqual([])
     })
   })
 })

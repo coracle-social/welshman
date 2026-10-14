@@ -46,13 +46,39 @@ describe("Comment", () => {
     const comment = await read(Comment, event)
 
     expect(comment.content()).toBe("nice thread")
-    expect(comment.root()).toEqual({id: rootId, address: undefined, kind: "11", pubkey: rootPubkey})
-    expect(comment.parent()).toEqual({
-      id: parentId,
-      address: undefined,
-      kind: "1111",
-      pubkey: parentPubkey,
+    expect(comment.root()).toMatchObject({id: rootId, kind: 11, pubkey: rootPubkey, relays: []})
+    expect(comment.parent()).toMatchObject({id: parentId, kind: 1111, pubkey: parentPubkey})
+  })
+
+  it("reads an addressed root, with its relay hint and the pubkey its E tag carries", async () => {
+    const event = makeEvent({
+      tags: [
+        ["E", rootId, "wss://relay.example.com/", rootPubkey],
+        ["A", `30023:${rootPubkey}:post`, "wss://relay.example.com/"],
+        ["K", "30023"],
+      ],
     })
+
+    const root = (await read(Comment, event)).root()
+
+    expect(root).toMatchObject({
+      id: rootId,
+      pubkey: rootPubkey,
+      kind: 30023,
+      identifier: "post",
+      relays: ["wss://relay.example.com/"],
+    })
+    expect(root?.getAddress()?.toString()).toBe(`30023:${rootPubkey}:post`)
+  })
+
+  it("names no event for an external root", async () => {
+    const event = makeEvent({
+      tags: [
+        ["I", "https://example.com/"],
+        ["K", "web"],
+      ],
+    })
+    expect((await read(Comment, event)).root()).toBeUndefined()
   })
 
   it("round-trips with no duplicate reference tags", async () => {

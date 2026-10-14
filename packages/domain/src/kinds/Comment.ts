@@ -1,8 +1,11 @@
-import {first, mapVals, nth, prop, uniqBy} from "@welshman/lib"
+import {first, mapVals, nth, prop, removeUndefined, uniq, uniqBy} from "@welshman/lib"
 import {
   COMMENT,
   Address,
+  EventRef,
   isParameterizedReplaceableKind,
+  getRelayHints,
+  matchTag,
   tagSpec,
   tagValue,
   getCommentFiltersForParent,
@@ -34,31 +37,32 @@ export const getCommentTagValues = (tags: string[][]) =>
     getCommentTags(tags),
   )
 
-export type CommentRef = {
-  id?: string
-  address?: string
-  kind?: string
-  pubkey?: string
+// An E tag carries the referenced event's pubkey after its hint, and a comment on external content names no event.
+const readRef = (tags: string[][], e: string, a: string, k: string, p: string) => {
+  const eTag = matchTag(tagSpec(e), tags)
+  const aTag = matchTag(tagSpec(a), tags)
+  const address = aTag && Address.isAddress(aTag[1]) ? Address.from(aTag[1]) : undefined
+  const kind = parseInt(tagValue(tagSpec(k), tags) ?? "")
+
+  if (eTag || address) {
+    return new EventRef({
+      id: eTag?.[1],
+      pubkey: tagValue(tagSpec(p), tags) || eTag?.[3] || address?.pubkey,
+      kind: isNaN(kind) ? address?.kind : kind,
+      identifier: address?.identifier,
+      relays: uniq(removeUndefined([eTag, aTag]).flatMap(getRelayHints)),
+    })
+  }
 }
 
 // NIP-22 kind-1111 comment (uppercase E/A/I/K/P tags = thread root, lowercase = immediate parent).
 export class CommentReader extends EventReader {
-  root(): CommentRef {
-    return {
-      id: tagValue(tagSpec("E"), this.event.tags),
-      address: tagValue(tagSpec("A"), this.event.tags),
-      kind: tagValue(tagSpec("K"), this.event.tags),
-      pubkey: tagValue(tagSpec("P"), this.event.tags),
-    }
+  root() {
+    return readRef(this.event.tags, "E", "A", "K", "P")
   }
 
-  parent(): CommentRef {
-    return {
-      id: tagValue(tagSpec("e"), this.event.tags),
-      address: tagValue(tagSpec("a"), this.event.tags),
-      kind: tagValue(tagSpec("k"), this.event.tags),
-      pubkey: tagValue(tagSpec("p"), this.event.tags),
-    }
+  parent() {
+    return readRef(this.event.tags, "e", "a", "k", "p")
   }
 }
 

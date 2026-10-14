@@ -26,7 +26,7 @@ export class BookmarkSets extends DerivedPlugin<BookmarkSetReader> {
   }
 
   fetch(address: string, relayHints: string[] = []) {
-    const {pubkey, identifier} = Address.from(address)
+    const {pubkey, identifier = ""} = Address.from(address)
 
     return this.app
       .use(Network)

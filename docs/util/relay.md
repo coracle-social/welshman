@@ -48,17 +48,7 @@ tracker, or the network. Domain code produces selections from an event, and a
 ### Route types
 
 ```typescript
-// A reference to an event we route relative to (e.g. to reach its author). Every
-// field is optional and additive: a known `pubkey` lets us route directly; `id`
-// or `kind`+`pubkey`+`identifier` let the resolver look the event up; `relays`
-// are hints for that lookup and a last-resort routing fallback.
-export type EventRef = {
-  id?: string;
-  pubkey?: string;
-  kind?: number;
-  identifier?: string;
-  relays?: string[];
-};
+// Routes relative to an event take an `IEventRef` (see Event References).
 
 export type RelayRoute =
   // The current user's inbox (read), outbox (write), or messaging relays.
@@ -70,10 +60,10 @@ export type RelayRoute =
   | {type: "pubkeyOutbox"; pubkey: string}
   | {type: "pubkeyMessaging"; pubkey: string}
   // The author of a referenced event — the resolver finds the event first.
-  | {type: "eventInbox"; ref: EventRef}
-  | {type: "eventOutbox"; ref: EventRef}
+  | {type: "eventInbox"; ref: IEventRef}
+  | {type: "eventOutbox"; ref: IEventRef}
   // The relays a given event was found on.
-  | {type: "seen"; ref: EventRef}
+  | {type: "seen"; ref: IEventRef}
   // A literal relay url (e.g. a hint embedded in a tag, or a group relay).
   | {type: "relay"; url: string}
   // Relays that index profiles/relay-lists.
@@ -102,11 +92,11 @@ export declare const userInbox: (weight?: number) => RelaySelection;
 export declare const userOutbox: (weight?: number) => RelaySelection;
 export declare const userMessaging: (weight?: number) => RelaySelection;
 
-export declare const eventInbox: (ref: EventRef, weight?: number) => RelaySelection;
-export declare const eventOutbox: (ref: EventRef, weight?: number) => RelaySelection;
+export declare const eventInbox: (ref: IEventRef, weight?: number) => RelaySelection;
+export declare const eventOutbox: (ref: IEventRef, weight?: number) => RelaySelection;
 
 // Relays the given event was found on (its tracker relays plus any ref hints).
-export declare const seen: (ref: EventRef, weight?: number) => RelaySelection;
+export declare const seen: (ref: IEventRef, weight?: number) => RelaySelection;
 
 // A literal relay url.
 export declare const relay: (url: string, weight?: number) => RelaySelection;

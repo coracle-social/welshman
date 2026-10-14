@@ -31,6 +31,9 @@ export const addressTags = (keys: string | string[]) =>
 
 export const relayTags = (keys: string | string[]) => tagSpec(keys, isRelayUrl, normalizeRelayUrl)
 
+// Only the slot after the value, since a petname or an address can parse as a relay url too.
+export const getRelayHints = (tag: string[]) => (isRelayUrl(tag[2] ?? "") ? [tag[2]] : [])
+
 const URL_PROTOCOLS = ["http:", "https:", "ws:", "wss:"]
 
 // Other schemes (`javascript:`, `data:`, `file:`) are unsafe to render as links, so they don't match.

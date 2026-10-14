@@ -10,7 +10,7 @@ export declare class Address {
   constructor(
     kind: number,
     pubkey: string,
-    identifier: string,
+    identifier?: string,
     relays?: string[]
   );
 
@@ -23,7 +23,7 @@ export declare class Address {
   // Parse address from naddr (NIP-19 format)
   static fromNaddr(naddr: string): Address;
 
-  // Create address from addressable event
+  // Create address from an event; the identifier is its d tag (or "") when the kind is replaceable, and undefined otherwise
   static fromEvent(event: AddressableEvent, relays?: string[]): Address;
 
   // Convert to string format "kind:pubkey:identifier"

@@ -1,6 +1,7 @@
 import {add, inc, take, sortBy, shuffle, first, uniq} from "@welshman/lib"
 import type {MaybeAsync} from "@welshman/lib"
 import {isRelayUrl, isOnionUrl, isLocalUrl, normalizeRelayUrl} from "./Relay.js"
+import type {IEventRef} from "./EventRef.js"
 
 // A relay selection is a *declarative* description of which relays an operation
 // wants — not a list of urls. It names sources ("the author's outbox", "this
@@ -8,20 +9,6 @@ import {isRelayUrl, isOnionUrl, isLocalUrl, normalizeRelayUrl} from "./Relay.js"
 // into concrete urls in a context where the necessary data is available (relay
 // lists, the tracker, the network to load a referenced event). Domain code
 // produces selections from an event; the app resolves them (see resolveSelections).
-
-// A reference to an event we route relative to (e.g. to reach its author). Every
-// field is optional and additive: a known `pubkey` lets us route directly — even
-// for a non-replaceable event — without finding the event at all; `id` /
-// `kind`+`pubkey`+`identifier` let the resolver look the event up (in a cache or,
-// eventually, over the network) when the pubkey isn't already known; `relays` are
-// hints for that lookup and a last-resort routing fallback.
-export type EventRef = {
-  id?: string
-  pubkey?: string
-  kind?: number
-  identifier?: string
-  relays?: string[]
-}
 
 export type RelayRoute =
   // The current user's inbox (read), outbox (write), or messaging relays — for
@@ -34,10 +21,10 @@ export type RelayRoute =
   | {type: "pubkeyOutbox"; pubkey: string}
   | {type: "pubkeyMessaging"; pubkey: string}
   // The author of a referenced event — the resolver finds the event first.
-  | {type: "eventInbox"; ref: EventRef}
-  | {type: "eventOutbox"; ref: EventRef}
+  | {type: "eventInbox"; ref: IEventRef}
+  | {type: "eventOutbox"; ref: IEventRef}
   // The relays a given event was found on.
-  | {type: "seen"; ref: EventRef}
+  | {type: "seen"; ref: IEventRef}
   // A literal relay url (e.g. a hint embedded in a tag, or a group relay).
   | {type: "relay"; url: string}
   // Relays that index profiles/relay-lists.
@@ -67,12 +54,12 @@ export const userOutbox = (weight = 1) => sel({type: "userOutbox"}, weight)
 
 export const userMessaging = (weight = 1) => sel({type: "userMessaging"}, weight)
 
-export const eventInbox = (ref: EventRef, weight = 1) => sel({type: "eventInbox", ref}, weight)
+export const eventInbox = (ref: IEventRef, weight = 1) => sel({type: "eventInbox", ref}, weight)
 
-export const eventOutbox = (ref: EventRef, weight = 1) => sel({type: "eventOutbox", ref}, weight)
+export const eventOutbox = (ref: IEventRef, weight = 1) => sel({type: "eventOutbox", ref}, weight)
 
 // Relays the given event was found on (its tracker relays plus any ref hints).
-export const seen = (ref: EventRef, weight = 1) => sel({type: "seen", ref}, weight)
+export const seen = (ref: IEventRef, weight = 1) => sel({type: "seen", ref}, weight)
 
 export const relay = (url: string, weight = 1) => sel({type: "relay", url}, weight)
 

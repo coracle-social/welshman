@@ -1,6 +1,6 @@
 import {uniq, noop} from "@welshman/lib"
 import {Resolver, Address, isReplaceableKind} from "@welshman/util"
-import type {RelayRoute, RelaySelection, EventRef} from "@welshman/util"
+import type {RelayRoute, RelaySelection, IEventRef} from "@welshman/util"
 import type {FeedRouter} from "@welshman/feeds"
 import {RelayLists} from "./relayLists.js"
 import {MessagingRelayLists} from "./messagingRelayLists.js"
@@ -76,7 +76,7 @@ export class Router implements FeedRouter {
   // pubkey, else look the event up in the repository to find its author, else fall
   // back to any relay hints on the reference.
   private resolveEvent = async (
-    ref: EventRef,
+    ref: IEventRef,
     getRelays: (pubkey?: string) => Promise<string[]>,
   ) => {
     const relays = ref.relays ? [...ref.relays] : []
@@ -98,7 +98,7 @@ export class Router implements FeedRouter {
 
   // Relays an event was found on: the tracker's record (keyed by event id) plus
   // any relay hints carried on the reference.
-  private resolveSeen = (ref: EventRef) => {
+  private resolveSeen = (ref: IEventRef) => {
     const relays = ref.relays ? [...ref.relays] : []
 
     if (ref.id) {

@@ -93,14 +93,15 @@ export declare const isParameterizedReplaceable: (e: EventTemplate) => boolean;
 
 ## Threading Protocols
 
-Threading helpers live in `@welshman/domain`, beside the kind each applies to: `getReplyTagValues(tags)` with `Note`, and `getCommentTagValues(tags)` with `Comment`.
+Threading lives on the readers in `@welshman/domain`: `NoteReader` and `CommentReader` each read a reply's `root()` and `parent()` as an [`EventRef`](./event-ref).
 
 ### Regular Notes (NIP-10)
-For regular notes and most event kinds, threading follows [NIP-10](https://github.com/nostr-protocol/nips/blob/master/10.md):
+For kind 1 notes, threading follows [NIP-10](https://github.com/nostr-protocol/nips/blob/master/10.md):
 - Uses `e` and `a` tags with optional markers (`root`, `reply`, `mention`)
-- Positional rules apply when markers are absent:
-  - First `e`/`a` tag = root
-  - Last `e`/`a` tag = reply target
+- A direct reply marks only the root, which is then its parent too
+- Positional rules apply to `e` tags when none is marked:
+  - First `e` tag = root
+  - Last `e` tag = reply target
   - Middle tags = mentions
 
 ### Comments (NIP-22)
@@ -152,7 +153,7 @@ const reference = getIdOrAddress(hashedArticle);
 
 ```typescript
 import { makeEvent, NOTE, COMMENT } from '@welshman/util';
-import { getCommentTagValues, getReplyTagValues } from '@welshman/domain';
+import { Comment, Note } from '@welshman/domain';
 
 // Regular note reply (NIP-10)
 const noteReply = makeEvent(NOTE, {
@@ -172,12 +173,12 @@ const commentReply = makeEvent(COMMENT, {
   ]
 });
 
-const noteAncestors = getReplyTagValues(noteReply.tags);
-const commentAncestors = getCommentTagValues(commentReply.tags);
+const note = Note.configure(context).reader(noteReply).parse();
+const comment = Comment.configure(context).reader(commentReply).parse();
 
-console.log('Note roots:', noteAncestors.roots);     // ["root-event-id"]
-console.log('Note replies:', noteAncestors.replies); // ["parent-event-id"]
+note.root()?.id;      // "root-event-id"
+note.parent()?.id;    // "parent-event-id"
 
-console.log('Comment roots:', commentAncestors.roots);     // ["root-event-id"]
-console.log('Comment replies:', commentAncestors.replies); // ["parent-event-id"]
+comment.root()?.id;   // "root-event-id"
+comment.parent()?.id; // "parent-event-id"
 ```
