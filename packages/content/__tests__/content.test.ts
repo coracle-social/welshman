@@ -55,6 +55,28 @@ describe("Content Parsing", () => {
       expect(result.some(p => p.type === ParsedType.Link)).toBe(false)
     })
 
+    it("should parse websocket URLs", () => {
+      const result = parse({content: "wss://relay.example.com"})
+      const parsed = result[0] as ParsedLink
+
+      expect(parsed.type).toBe(ParsedType.Link)
+      expect(parsed.value.url.toString()).toBe("wss://relay.example.com/")
+    })
+
+    it("should not parse URLs with other schemes", () => {
+      for (const content of [
+        "javascript://example.com/%0Aalert(document.domain)//",
+        "JavaScript://example.com/%0Aalert(document.domain)//x.png",
+        "data://text/html,hello",
+        "vbscript://example.com/%0Amsgbox(1)",
+        "ftp://example.com/file.txt",
+      ]) {
+        const result = parse({content})
+
+        expect(result.some(p => p.type === ParsedType.Link)).toBe(false)
+      }
+    })
+
     it("should identify media links", () => {
       const result = parse({content: "https://example.com/image.jpg"})
       expect(result[0]).toMatchObject({

@@ -37,7 +37,7 @@ yarn add @welshman/content
 | `Newline` | `string` | One or more `\n` characters |
 | `Topic` | `string` | Hashtag text without the `#`; numeric-only tags are skipped |
 | `Command` | `{ command: string, pubkey?: string }` | A NIP-CD invocation (`/kick`, `/kick@npub1…`) at the start of the content; `pubkey` is the executor the qualifier names |
-| `Link` | `{ url: URL, meta: Record<string, string> }` | URLs with any `scheme://` (http, https, ftp, ws, wss, etc.); bare domains and URLs containing `..` are not links. `meta` is populated from `imeta` tags and URL hash params |
+| `Link` | `{ url: URL, meta: Record<string, string> }` | `http`, `https`, `ws` and `wss` URLs only, since renderers put the url in an href; other schemes (`javascript:`, `data:`, `ftp:`, …), bare domains and URLs containing `..` are not links. `meta` is populated from `imeta` tags and URL hash params |
 | `LinkGrid` | `{ links: ParsedLinkValue[] }` | Produced by `reduceLinks`; a collection of adjacent block links |
 | `Profile` | `ProfilePointer` (`{ pubkey, relays? }`) | npub / nprofile references, with optional `@` and `nostr:` prefixes |
 | `Event` | `EventPointer` (`{ id, relays?, author?, kind? }`) | note / nevent references |

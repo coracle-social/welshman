@@ -342,7 +342,8 @@ export const parseInvoice = (text: string, context: ParseContext): ParsedInvoice
 }
 
 export const parseLink = (text: string, context: ParseContext): ParsedLink | void => {
-  const [link] = text.match(/^([a-z\+:]{2,30}:\/\/)[-\.~\w]+([^\s]*[^<>"'\.!,:\s\)\(]+)?/gi) || []
+  // Renderers put a link's url in an href, so any other scheme would let a note run javascript:
+  const [link] = text.match(/^((https?|wss?):\/\/)[-\.~\w]+([^\s]*[^<>"'\.!,:\s\)\(]+)?/gi) || []
 
   // Skip placeholders like "https://..."
   if (!link || link.includes("..")) {
