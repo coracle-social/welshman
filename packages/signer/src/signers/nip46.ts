@@ -436,15 +436,8 @@ export class Nip46Broker extends Emitter {
         const onReceive = async (response: Nip46Response) => {
           if (response.result === "auth_url") return
 
-          if (["ack", secret].includes(response.result!)) {
+          if (response.result === secret) {
             this.params.signerPubkey = response.event.pubkey
-
-            if (response.result === "ack") {
-              console.warn(
-                "Bunker responded to nostrconnect with 'ack', which can lead to session hijacking",
-              )
-            }
-
             resolve(response as Nip46ResponseWithResult)
           } else {
             reject(response)

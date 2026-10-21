@@ -1,7 +1,7 @@
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
 import {makeSecret} from "@welshman/util"
 import {Nip01Signer} from "../src/signers/nip01"
-import {Nip46Broker, Nip46Receiver} from "../src/signers/nip46"
+import {Nip46Broker, Nip46Event, Nip46Receiver} from "../src/signers/nip46"
 
 const {request} = vi.hoisted(() => ({request: vi.fn()}))
 
@@ -118,5 +118,43 @@ describe("Nip46Broker", () => {
     await broker.connect()
 
     expect(broker.params.relays).toEqual(["wss://other.test/"])
+  })
+
+  describe("waitForNostrconnect", () => {
+    const signerPubkey = "ff".repeat(32)
+
+    const respond = (broker: Nip46Broker, result: string) =>
+      broker.receiver.emit(Nip46Event.Receive, {
+        id: "1",
+        url: "wss://relay.test/",
+        event: {pubkey: signerPubkey},
+        result,
+      })
+
+    it("accepts a signer that echoes the secret", async () => {
+      const broker = makeBroker()
+      const url = await broker.makeNostrconnectUrl()
+      const secret = new URL(url).searchParams.get("secret")!
+
+      vi.spyOn(broker, "send").mockRejectedValue(new Error("unsupported method: switch_relays"))
+
+      const result = broker.waitForNostrconnect(url, new AbortController().signal)
+
+      respond(broker, secret)
+
+      await expect(result).resolves.toMatchObject({result: secret})
+      expect(broker.params.signerPubkey).toBe(signerPubkey)
+    })
+
+    it("rejects a signer that answers with ack", async () => {
+      const broker = makeBroker()
+      const url = await broker.makeNostrconnectUrl()
+      const result = broker.waitForNostrconnect(url, new AbortController().signal)
+
+      respond(broker, "ack")
+
+      await expect(result).rejects.toMatchObject({result: "ack"})
+      expect(broker.params.signerPubkey).toBe("ee".repeat(32))
+    })
   })
 })
