@@ -94,7 +94,7 @@ export class RoomEditWriter extends EventWriter<RoomEditReader> {
   validate() {
     super.validate()
 
-    if (!this.roomTag) {
+    if (!this.roomTag?.[1]) {
       throw new Error("RoomEdit requires a room")
     }
   }

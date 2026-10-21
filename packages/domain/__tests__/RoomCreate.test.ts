@@ -55,6 +55,12 @@ describe("RoomCreate", () => {
     expect(tmpl.tags).toContainEqual(["h", room])
   })
 
+  it("requires a non-empty room", async () => {
+    await expect(
+      buildTemplate(write(RoomCreate).setRoom("wss://relay.example.com/", ""), signer),
+    ).rejects.toThrow()
+  })
+
   it("throws on the wrong kind", async () => {
     await expect(read(RoomCreate, makeEvent({kind: NOTE}))).rejects.toThrow()
   })

@@ -15,6 +15,14 @@ export class RoomRemoveMemberReader extends EventReader {
 export class RoomRemoveMemberWriter extends EventWriter<RoomRemoveMemberReader> {
   readonly requiresRelays = true
 
+  validate() {
+    super.validate()
+
+    if (!this.roomTag?.[1]) {
+      throw new Error("RoomRemoveMember requires a room")
+    }
+  }
+
   addPubkey(pubkey: string) {
     return this.dropTags(spec(["p", pubkey])).addTags(removeUndefined(["p", pubkey]))
   }

@@ -11,7 +11,7 @@ export class RoomUpdatePinsWriter extends RoomPinsWriter<RoomUpdatePinsReader> {
   validate() {
     super.validate()
 
-    if (!this.roomTag) {
+    if (!this.roomTag?.[1]) {
       throw new Error("RoomUpdatePins requires a room")
     }
   }

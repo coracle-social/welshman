@@ -22,7 +22,7 @@ export class RoomJoinWriter extends EventWriter<RoomJoinReader> {
   validate() {
     super.validate()
 
-    if (!this.roomTag) {
+    if (!this.roomTag?.[1]) {
       throw new Error("RoomJoin requires a room")
     }
   }

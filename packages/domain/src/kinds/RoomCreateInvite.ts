@@ -22,7 +22,7 @@ export class RoomCreateInviteWriter extends EventWriter<RoomCreateInviteReader> 
   validate() {
     super.validate()
 
-    if (!this.roomTag) {
+    if (!this.roomTag?.[1]) {
       throw new Error("RoomCreateInvite requires a room")
     }
   }

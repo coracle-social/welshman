@@ -19,7 +19,7 @@ export class RoomDeleteEventWriter extends EventWriter<RoomDeleteEventReader> {
   validate() {
     super.validate()
 
-    if (!this.roomTag) {
+    if (!this.roomTag?.[1]) {
       throw new Error("RoomDeleteEvent requires a room")
     }
   }
