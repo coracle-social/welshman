@@ -41,6 +41,30 @@ describe("Profile", () => {
     expect(signed.tags).toEqual([["alt", "profile"]])
   })
 
+  it("falls back to display_name and drops it on rewrite", async () => {
+    const profile = await read(
+      Profile,
+      makeEvent({content: JSON.stringify({display_name: "Alice", about: "hi"})}),
+    )
+
+    expect(profile.name()).toBe("Alice")
+    expect(profile.values.display_name).toBeUndefined()
+
+    const signed = await buildEvent(write(Profile, profile), signer)
+
+    expect(JSON.parse(signed.content)).toEqual({name: "Alice", about: "hi"})
+  })
+
+  it("prefers name over display_name", async () => {
+    const profile = await read(
+      Profile,
+      makeEvent({content: JSON.stringify({name: "alice", display_name: "Alice"})}),
+    )
+
+    expect(profile.name()).toBe("alice")
+    expect(profile.values.display_name).toBeUndefined()
+  })
+
   it("derives lnurl from a lud16 address", async () => {
     const profile = await read(
       Profile,

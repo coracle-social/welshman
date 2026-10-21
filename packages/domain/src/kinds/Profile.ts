@@ -34,7 +34,14 @@ export class ProfileReader extends EventReader {
     const json = parseJson(this.event.content)
 
     if (isPojo(json)) {
-      Object.assign(this.values, json)
+      const {display_name, ...values} = json
+
+      Object.assign(this.values, values)
+
+      // display_name is a deprecated alias for name; fold it in so a rewrite drops it
+      if (!this.values.name && typeof display_name === "string") {
+        this.values.name = display_name
+      }
     }
 
     return this
