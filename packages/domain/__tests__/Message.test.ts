@@ -1,7 +1,7 @@
 import {describe, it, expect} from "vitest"
 import {makeSecret, Address, LONG_FORM, MESSAGE, NOTE} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
-import {decode, naddrEncode, neventEncode, noteEncode} from "nostr-tools/nip19"
+import {naddrEncode, neventEncode, noteEncode} from "nostr-tools/nip19"
 import {Nip01Signer} from "@welshman/signer"
 import {Message, getContentQuote} from "../src/kinds/Message"
 import {
@@ -24,13 +24,11 @@ const ROOM_RELAY = "wss://room.example.com/"
 const PARENT_RELAY = "wss://parent.example.com/"
 
 const nevent = neventEncode({id: parentId, relays: [PARENT_RELAY], author: parentPubkey})
-const rendered = neventEncode({id: parentId, author: parentPubkey})
 
-// A replaceable parent is quoted by address rather than id.
+// A replaceable event is quoted by address rather than id.
 const article = {kind: LONG_FORM, pubkey: parentPubkey, identifier: "x"}
 const address = new Address(article.kind, article.pubkey, article.identifier).toString()
 const naddr = naddrEncode({...article, relays: [PARENT_RELAY]})
-const renderedNaddr = naddrEncode({...article, relays: []})
 
 const makeEvent = (overrides: Partial<TrustedEvent> = {}): TrustedEvent =>
   ({
@@ -38,11 +36,13 @@ const makeEvent = (overrides: Partial<TrustedEvent> = {}): TrustedEvent =>
     pubkey,
     created_at: 0,
     kind: MESSAGE,
-    tags: [],
+    tags: [["h", "general"]],
     content: "",
     sig: "00".repeat(64),
     ...overrides,
   }) as TrustedEvent
+
+const parentEvent = makeEvent({id: parentId, pubkey: parentPubkey, content: "the tide turns"})
 
 describe("getContentQuote", () => {
   it("reads an nevent or note from the content's first line", () => {
@@ -95,7 +95,7 @@ describe("getContentQuote", () => {
 })
 
 describe("Message", () => {
-  it("reads content with no reply tags", async () => {
+  it("reads content with nothing quoted", async () => {
     const message = await read(Message, makeEvent({content: "GM"}))
 
     expect(message.content()).toBe("GM")
@@ -103,186 +103,99 @@ describe("Message", () => {
     expect(message.quotes()).toEqual([])
   })
 
-  it("reads the parent the content names, and every quote", async () => {
+  it("reads the message a q tag names as the parent", async () => {
     const event = makeEvent({
-      content: `nostr:${nevent}\nyes`,
+      content: "yes",
       tags: [
-        ["q", parentId, PARENT_RELAY, parentPubkey],
-        ["q", quotedId, "", pubkey],
-      ],
-    })
-
-    const message = await read(Message, event)
-
-    expect(message.parent()).toEqual({value: parentId, relay: PARENT_RELAY, pubkey: parentPubkey})
-    expect(message.quotes()).toEqual([
-      {value: parentId, relay: PARENT_RELAY, pubkey: parentPubkey},
-      {value: quotedId, relay: undefined, pubkey},
-    ])
-  })
-
-  // Sharing an event and replying to a message at once tags the shared event
-  // first, so tag order names the wrong one.
-  it("reads the parent past a quote tagged ahead of it", async () => {
-    const event = makeEvent({
-      content: `nostr:${nevent}\nyes`,
-      tags: [
-        ["q", quotedId, "", pubkey],
-        ["q", parentId, PARENT_RELAY, parentPubkey],
-      ],
-    })
-
-    expect((await read(Message, event)).parent()).toEqual({
-      value: parentId,
-      relay: PARENT_RELAY,
-      pubkey: parentPubkey,
-    })
-  })
-
-  it("has no parent when the content quotes nothing, whatever it tags", async () => {
-    const event = makeEvent({
-      content: `yes, see nostr:${nevent}`,
-      tags: [["q", parentId, PARENT_RELAY, parentPubkey]],
-    })
-
-    const message = await read(Message, event)
-
-    expect(message.parent()).toBeUndefined()
-    expect(message.quotes()).toEqual([{value: parentId, relay: PARENT_RELAY, pubkey: parentPubkey}])
-  })
-
-  // A client that quotes in the content without tagging it still replies to
-  // something, and the reference carries its own hint.
-  it("falls back to the content reference when nothing tags it", async () => {
-    const event = makeEvent({content: `nostr:${nevent}\nyes`})
-
-    expect((await read(Message, event)).parent()).toEqual({
-      value: parentId,
-      relay: PARENT_RELAY,
-      pubkey: parentPubkey,
-    })
-  })
-
-  // The reference an event arrives with becomes the writer's parent; `content` is
-  // left holding the body, and rendering puts the reference back — without the
-  // relay, which is assumed to be the one hosting the chat.
-  it("takes the reference off the content it edits", async () => {
-    const event = makeEvent({
-      content: `nostr:${nevent}\n\nyes`,
-      tags: [["q", parentId, PARENT_RELAY, parentPubkey]],
-    })
-
-    const writer = write(Message, await read(Message, event)).setRoom(ROOM_RELAY, "general")
-
-    expect(writer.content).toBe("yes")
-    expect(writer.parentQuote).toEqual({value: parentId, relay: PARENT_RELAY, pubkey: parentPubkey})
-
-    const tmpl = await buildTemplate(writer, signer)
-
-    expect(tmpl.kind).toBe(MESSAGE)
-    expect(tmpl.content).toBe(`nostr:${rendered}\n\nyes`)
-    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([
-      ["q", parentId, PARENT_RELAY, parentPubkey],
-    ])
-    expect(tmpl.tags).toContainEqual(["h", "general"])
-  })
-
-  // A note1 names nothing but an id, and there is no hint to fill in for it.
-  it("tags a bare note reference with the id alone", async () => {
-    const event = makeEvent({content: `nostr:${noteEncode(parentId)}\nyes`})
-
-    const tmpl = await buildTemplate(
-      write(Message, await read(Message, event)).setRoom(ROOM_RELAY, "general"),
-      signer,
-    )
-
-    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([["q", parentId]])
-  })
-
-  it("tags nothing when the content doesn't quote a message", async () => {
-    const tmpl = await buildTemplate(
-      write(Message).setContent("GM").setRoom(ROOM_RELAY, "general"),
-      signer,
-    )
-
-    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([])
-  })
-
-  it("round-trips without duplicating the quote tag", async () => {
-    const event = makeEvent({
-      content: `nostr:${nevent}\n\nyes`,
-      tags: [
-        ["q", parentId, PARENT_RELAY, parentPubkey],
-        ["q", quotedId, "", pubkey],
         ["h", "general"],
-        ["alt", "x"],
+        ["q", parentId, PARENT_RELAY, parentPubkey],
       ],
     })
 
-    const writer = write(Message, await read(Message, event)).setRoom(ROOM_RELAY, "general")
-    const tmpl = await buildTemplate(writer, signer)
-
-    // The tags the event arrived with are what render, neither dropped nor doubled.
-    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([
-      ["q", parentId, PARENT_RELAY, parentPubkey],
-      ["q", quotedId, "", pubkey],
-    ])
-    expect(tmpl.tags.filter(t => t[0] === "h")).toEqual([["h", "general"]])
-    // Unknown passthrough tag survives.
-    expect(tmpl.tags).toContainEqual(["alt", "x"])
-    expect(tmpl.content).toBe(`nostr:${rendered}\n\nyes`)
+    expect((await read(Message, event)).parent()).toEqual({
+      value: parentId,
+      relay: PARENT_RELAY,
+      pubkey: parentPubkey,
+    })
   })
 
-  it("stops replying when the parent is cleared", async () => {
+  // A writer tags the parent ahead of what else it quotes, so a share and a reply are ordered.
+  it("takes the first q tag, whatever follows it", async () => {
     const event = makeEvent({
-      content: `nostr:${nevent}\n\nyes`,
-      tags: [["q", parentId, PARENT_RELAY, parentPubkey]],
+      content: "yes",
+      tags: [
+        ["h", "general"],
+        ["q", parentId, "", parentPubkey],
+        ["q", quotedId, "", pubkey],
+      ],
     })
 
-    const writer = write(Message, await read(Message, event))
-      .clearParent()
-      .setRoom(ROOM_RELAY, "general")
+    expect((await read(Message, event)).parent()?.value).toBe(parentId)
+  })
 
-    const tmpl = await buildTemplate(writer, signer)
+  it("reads a replaceable parent by the address its q tag names", async () => {
+    const event = makeEvent({content: "yes", tags: [["q", address, "", parentPubkey]]})
 
-    expect(tmpl.content).toBe("yes")
-    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([])
+    expect((await read(Message, event)).parent()).toEqual({value: address, pubkey: parentPubkey})
+  })
+
+  it("reads the parent off the tag of a reply that embeds it too", async () => {
+    const event = makeEvent({
+      content: `nostr:${nevent}\n\nyes`,
+      tags: [
+        ["h", "general"],
+        ["q", parentId, PARENT_RELAY, parentPubkey],
+      ],
+    })
+
+    expect((await read(Message, event)).parent()?.value).toBe(parentId)
+  })
+
+  it("reads no parent from a reference nothing tags", async () => {
+    const event = makeEvent({content: `nostr:${nevent}\n\nyes`})
+
+    expect((await read(Message, event)).parent()).toBeUndefined()
   })
 
   it("replies to an event, tagging and mentioning its author", async () => {
-    const parent = makeEvent({id: parentId, pubkey: parentPubkey})
-
     const tmpl = await buildTemplate(
       write(Message, undefined, markerResolver)
         .setContent("yes")
-        .setParent(parent)
+        .setParent(parentEvent)
         .setRoom(ROOM_RELAY, "general"),
       signer,
     )
 
-    // The q tag names the author the reference alone can't supply, and the p tag
-    // is what a mention feed filters on.
+    // The q tag names the author, and the p tag is what a mention feed filters on.
     expect(tmpl.tags).toContainEqual(["q", parentId, "", parentPubkey])
     expect(tmpl.tags).toContainEqual(["p", parentPubkey, PUBKEY_OUTBOX])
+    expect(tmpl.tags).toContainEqual(["h", "general"])
+    // The reply is its own message. Nothing of the parent reaches the content.
+    expect(tmpl.content).toBe("yes")
+  })
 
-    const [uri, blank, body] = tmpl.content.split("\n")
+  it("tags the parent ahead of what the content quotes", async () => {
+    const tmpl = await buildTemplate(
+      write(Message, undefined, markerResolver)
+        .setContent(`yes, see nostr:${nevent}`)
+        .addTags(["q", quotedId, "", pubkey])
+        .setParent(parentEvent)
+        .setRoom(ROOM_RELAY, "general"),
+      signer,
+    )
 
-    expect(decode(uri.replace("nostr:", ""))).toEqual({
-      type: "nevent",
-      data: {id: parentId, author: parentPubkey, relays: []},
-    })
-    expect(blank).toBe("")
-    expect(body).toBe("yes")
+    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([
+      ["q", parentId, "", parentPubkey],
+      ["q", quotedId, "", pubkey],
+    ])
   })
 
   it("replies the same way whatever order it's built in", async () => {
-    const parent = makeEvent({id: parentId, pubkey: parentPubkey})
-
     const build = (writer: ReturnType<typeof write<any, any, any>>) => buildTemplate(writer, signer)
 
     const before = await build(
       write(Message, undefined, markerResolver)
-        .setParent(parent)
+        .setParent(parentEvent)
         .setRoom(ROOM_RELAY, "general")
         .setContent("yes"),
     )
@@ -291,20 +204,18 @@ describe("Message", () => {
       write(Message, undefined, markerResolver)
         .setContent("yes")
         .setRoom(ROOM_RELAY, "general")
-        .setParent(parent),
+        .setParent(parentEvent),
     )
 
     expect(before.content).toBe(after.content)
     expect(before.tags).toEqual(after.tags)
   })
 
-  it("drops the reference and the mention with the parent", async () => {
-    const parent = makeEvent({id: parentId, pubkey: parentPubkey})
-
+  it("drops the tag and the mention with the parent", async () => {
     const tmpl = await buildTemplate(
       write(Message, undefined, markerResolver)
         .setContent("yes")
-        .setParent(parent)
+        .setParent(parentEvent)
         .clearParent()
         .setRoom(ROOM_RELAY, "general"),
       signer,
@@ -314,73 +225,16 @@ describe("Message", () => {
     expect(tmpl.tags.filter(t => ["q", "p"].includes(t[0]))).toEqual([])
   })
 
-  // A client that encodes the reference without an author TLV still tags the
-  // pubkey, so an edit takes its parent from the tag rather than the reference.
-  it("keeps an author the content reference doesn't carry", async () => {
-    const authorless = neventEncode({id: parentId, relays: [ROOM_RELAY]})
-    const event = makeEvent({
-      content: `nostr:${authorless}\n\nyes`,
-      tags: [
-        ["q", parentId, ROOM_RELAY, parentPubkey],
-        ["p", parentPubkey, ROOM_RELAY],
-      ],
-    })
-
-    const writer = write(Message, await read(Message, event)).setRoom(ROOM_RELAY, "general")
-    const tmpl = await buildTemplate(writer, signer)
-
-    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([["q", parentId, ROOM_RELAY, parentPubkey]])
-    expect(tmpl.tags).toContainEqual(["p", parentPubkey, ROOM_RELAY])
-
-    // Rendering the reference back from the tag names the author it was missing.
-    const [uri] = tmpl.content.split("\n")
-
-    expect(decode(uri.replace("nostr:", ""))).toEqual({
-      type: "nevent",
-      data: {id: parentId, author: parentPubkey, relays: []},
-    })
-  })
-
-  it("tags a parent once however it was already quoted", async () => {
-    const parent = makeEvent({id: parentId, pubkey: parentPubkey})
-    const quoted = makeEvent({
-      content: `yes, see nostr:${nevent}`,
-      tags: [["q", parentId, PARENT_RELAY, parentPubkey]],
-    })
-
-    // Promoting a mid-content quote to a reply, and quoting the parent a second
-    // time with addQuote, both leave one tag.
-    const promoted = await buildTemplate(
-      write(Message, await read(Message, quoted))
-        .setParent(parent)
-        .setRoom(ROOM_RELAY, "general"),
+  it("tags nothing when nothing replies", async () => {
+    const tmpl = await buildTemplate(
+      write(Message).setContent("GM").setRoom(ROOM_RELAY, "general"),
       signer,
     )
 
-    expect(promoted.tags.filter(t => t[0] === "q")).toEqual([
-      ["q", parentId, PARENT_RELAY, parentPubkey],
-    ])
-
-    const quotedTwice = await buildTemplate(
-      write(Message).setContent("yes").setParent(parent).addQuote(parent).setRoom(ROOM_RELAY, "g"),
-      signer,
-    )
-
-    expect(quotedTwice.tags.filter(t => t[0] === "q")).toEqual([["q", parentId, "", parentPubkey]])
+    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([])
   })
 
-  it("reads back the quotes a writer is carrying", async () => {
-    const parent = makeEvent({id: parentId, pubkey: parentPubkey})
-    const writer = write(Message).setContent("yes").addQuote(parent)
-
-    expect(writer.quotes()).toEqual([{value: parentId, relay: undefined, pubkey: parentPubkey}])
-
-    writer.removeQuote(parentId)
-
-    expect(writer.quotes()).toEqual([])
-  })
-
-  it("replies to a replaceable event by address", async () => {
+  it("quotes a replaceable parent by address", async () => {
     const parent = makeEvent({
       id: parentId,
       pubkey: parentPubkey,
@@ -397,44 +251,75 @@ describe("Message", () => {
     )
 
     expect(tmpl.tags).toContainEqual(["q", address, "", parentPubkey])
-    expect(tmpl.content).toBe(`nostr:${renderedNaddr}\n\nyes`)
   })
 
-  it("round-trips an naddr reference", async () => {
+  it("edits a message without dropping or doubling its tags", async () => {
     const event = makeEvent({
-      content: `nostr:${naddr}\n\nyes`,
-      tags: [["q", address, PARENT_RELAY, parentPubkey]],
-    })
-
-    const writer = write(Message, await read(Message, event)).setRoom(ROOM_RELAY, "general")
-
-    expect(writer.content).toBe("yes")
-    expect(writer.parentQuote).toEqual({value: address, relay: PARENT_RELAY, pubkey: parentPubkey})
-
-    const tmpl = await buildTemplate(writer, signer)
-
-    expect(tmpl.content).toBe(`nostr:${renderedNaddr}\n\nyes`)
-    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([
-      ["q", address, PARENT_RELAY, parentPubkey],
-    ])
-  })
-
-  // Two address quotes have no id between them, so the parent is found by address.
-  it("picks the address the content names out of several quotes", async () => {
-    const other = new Address(LONG_FORM, pubkey, "y").toString()
-    const event = makeEvent({
-      content: `nostr:${naddr}\n\nyes`,
+      content: `nostr:${nevent}\n\nyes`,
       tags: [
-        ["q", other, "", pubkey],
-        ["q", address, PARENT_RELAY, parentPubkey],
+        ["q", parentId, PARENT_RELAY, parentPubkey],
+        ["q", quotedId, "", pubkey],
+        ["h", "general"],
+        ["alt", "x"],
       ],
     })
 
-    expect((await read(Message, event)).parent()).toEqual({
-      value: address,
-      relay: PARENT_RELAY,
-      pubkey: parentPubkey,
+    const writer = write(Message, await read(Message, event)).setRoom(ROOM_RELAY, "general")
+    const tmpl = await buildTemplate(writer, signer)
+
+    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([
+      ["q", parentId, PARENT_RELAY, parentPubkey],
+      ["q", quotedId, "", pubkey],
+    ])
+    expect(tmpl.tags.filter(t => t[0] === "h")).toEqual([["h", "general"]])
+    // Unknown passthrough tag survives.
+    expect(tmpl.tags).toContainEqual(["alt", "x"])
+    // A reference an older client wrote into the content is the content's.
+    expect(tmpl.content).toBe(`nostr:${nevent}\n\nyes`)
+  })
+
+  it("tags a parent once however it was already quoted", async () => {
+    const quoted = makeEvent({
+      content: `yes, see nostr:${nevent}`,
+      tags: [
+        ["h", "general"],
+        ["q", parentId, PARENT_RELAY, parentPubkey],
+      ],
     })
+
+    // Promoting a mid-content quote to a reply, and quoting the parent a second
+    // time with addQuote, both leave one tag.
+    const promoted = await buildTemplate(
+      write(Message, await read(Message, quoted))
+        .setParent(parentEvent)
+        .setRoom(ROOM_RELAY, "general"),
+      signer,
+    )
+
+    expect(promoted.tags.filter(t => t[0] === "q")).toEqual([
+      ["q", parentId, PARENT_RELAY, parentPubkey],
+    ])
+
+    const quotedTwice = await buildTemplate(
+      write(Message)
+        .setContent("yes")
+        .setParent(parentEvent)
+        .addQuote(parentEvent)
+        .setRoom(ROOM_RELAY, "g"),
+      signer,
+    )
+
+    expect(quotedTwice.tags.filter(t => t[0] === "q")).toEqual([["q", parentId, "", parentPubkey]])
+  })
+
+  it("reads back the quotes a writer is carrying", async () => {
+    const writer = write(Message).setContent("yes").addQuote(parentEvent)
+
+    expect(writer.quotes()).toEqual([{value: parentId, relay: undefined, pubkey: parentPubkey}])
+
+    writer.removeQuote(parentId)
+
+    expect(writer.quotes()).toEqual([])
   })
 
   it("requires an explicit relay, and publishes only there", async () => {
@@ -454,9 +339,7 @@ describe("Message", () => {
 
 describe("MessageQuery", () => {
   it("queries replies by their parent", async () => {
-    const parent = makeEvent({id: parentId, pubkey: parentPubkey})
-
-    expect(await query(Message).forParent(parent).renderFilters()).toEqual([
+    expect(await query(Message).forParent(parentEvent).renderFilters()).toEqual([
       {kinds: [MESSAGE], "#q": [parentId]},
     ])
   })

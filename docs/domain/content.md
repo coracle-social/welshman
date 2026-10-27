@@ -243,32 +243,30 @@ await Article.configure(context)
 
 ## Message (kind 9)
 
-A NIP-C7 chat message. The content is the message, and a reply is another kind 9 whose content opens with a reference to the message it answers. `getContentQuote` accepts every form [@welshman/content](../content/) renders as a quote — an `nevent1`, `note1` or `naddr1`, with a `nostr:` or `web+nostr:` prefix or none, in any case — ending at the first whitespace or at the end of the message, so a reply with no body still reads as one.
+A NIP-C7 chat message. The content is the message, and a reply is another kind 9 whose `q` tag names the message it answers.
 
 ```typescript
 import {Message} from "@welshman/domain"
 
 const message = Message.configure(context).reader(event).parse()
-message.parent()   // the Quote this message replies to, or undefined
+message.parent()   // Quote | undefined — the first q tag, the message it answers
 message.quotes()   // every q tag as a Quote, the parent included
 
 await Message.configure(context)
   .writer()
   .setContent("yes")
-  .setParent(parentEvent)   // reference + ["q", id, "", pubkey] + ["p", pubkey, hint]
+  .setParent(parentEvent)   // ["q", id, "", pubkey] + ["p", pubkey, hint]
   .setRoom(relayUrl, "general")
   .renderTemplate()
 ```
 
-`setParent(event)` makes a reply. It holds the parent as a `Quote` (`writer.parentQuote`) and renders the reference, the `q` tag naming the parent and its author, and the `addMention` p-tag that a notification feed filters on, since a reference on its own carries neither the author nor the mention. All of it renders from that quote, so call order against `setContent` and `setRoom` doesn't matter, and `clearParent()` removes it.
+`setParent(event)` makes a reply. It holds the parent as a `Quote` (`writer.parentQuote`) and renders the `q` tag naming the parent and its author, plus the `addMention` p-tag a notification feed filters on, since a quote on its own carries neither the author nor the mention. Both render from that quote, so call order against `setContent` and `setRoom` doesn't matter. `clearParent()` drops what this writer declared; a quote carried over from the event being edited is the caller's, through `removeQuote`.
 
-A quote's `value` is the parent's id, or its address when the parent is replaceable, the way `getIdOrAddress` picks between them. An address parent tags `["q", address, "", pubkey]` and writes an `naddr1` reference, and `MessageQuery.forParent` asks for both forms, since another client may have quoted the same event by id.
+The `q` tag carries no relay, since a reply and the message it answers are both on the relay hosting the chat. Its `value` is the parent's id, or its address when the parent is replaceable, the way `getIdOrAddress` picks between them, and `MessageQuery.forParent` asks for both forms, since another client may have quoted the same event by id. A parent that something already tags — the event being edited, a quote in the content promoted to a reply, an `addQuote` of the same event — is not tagged a second time.
 
-Neither the `q` tag nor the reference carries a relay, since a reply and the message it answers are both on the relay hosting the chat.
+NIP-18 quotes use the same tag, so `parent()` returns the first one and anything after it is a plain quote. A writer renders only the parent, and the caller tags the rest with `addQuote`.
 
-A writer built from a reader takes its parent from `parent()` and lifts the reference out of `content`, which then holds the message body alone. The `q` tag is left where it is. A parent that something already tags — the event being edited, a mid-content quote promoted to a reply, an `addQuote` of the same event — is not tagged a second time. A reference that names no author keeps the author its `q` tag named.
-
-NIP-18 quotes use the same tag, so `parent()` looks up the quote the content opens with rather than taking the first one, and a message that shares one event and replies to another may tag them in either order. Quotes elsewhere in the content are the caller's to tag with `addQuote`. A reply nothing tagged falls back to the content's own reference. `getContentQuote(content)` is exported for callers that need the `Quote` itself.
+A reply written before the tag was enough opens its content with a reference to the parent as well. `getContentQuote(content)` reads it, in every form [@welshman/content](../content/) renders as a quote — an `nevent1`, `note1` or `naddr1`, with a `nostr:` or `web+nostr:` prefix or none, in any case — ending at the first whitespace or at the end of the message. A writer leaves the content alone, so an edit keeps whatever is in it.
 
 Chat is scoped to the relay hosting it, so `MessageWriter` sets `requiresRelays = true` and `MessageQuery.renderRoutes()` returns nothing. A NIP-29 room pins both with `setRoom(url, roomId)`, described under [Publishing to the room relay](./rooms#publishing-to-the-room-relay); a relay hosting chat without NIP-29 pins them with `forceRoutes`/`setRoutes`.
 

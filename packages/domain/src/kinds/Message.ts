@@ -1,25 +1,19 @@
 import {spec, uniq} from "@welshman/lib"
-import {Address, MESSAGE, getIdOrAddress, isRelayUrl, toNostrURI} from "@welshman/util"
+import {Address, MESSAGE, getIdOrAddress, isRelayUrl} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
-import {decodeNostrURI, neventEncode} from "nostr-tools/nip19"
+import {decodeNostrURI} from "nostr-tools/nip19"
 import {renderQuote} from "../behaviors/Quote.js"
 import type {Quote} from "../behaviors/Quote.js"
 import {EventReader} from "../core/EventReader.js"
 import {EventWriter} from "../core/EventWriter.js"
 import {EventQuery} from "../core/EventQuery.js"
 import {KindFactory} from "../core/Kind.js"
-import type {KindContext} from "../core/Kind.js"
 
 // The same shape @welshman/content's `parseEvent` renders as a quote, anchored to
 // the start of the content and ending at whitespace or the end of the message.
 const LEADING_QUOTE = /^(?:web\+)?(?:nostr:)?(n(?:event|ote|addr)1[a-z0-9]+)(?=\s|$)/i
 
-/**
- * Reads the message a NIP-C7 reply answers, which it quotes with a bech32
- * reference on the content's first line. The `nostr:` prefix is optional, since
- * clients write the entity both ways. Returns undefined when the content doesn't
- * open with a line that decodes to an event.
- */
+// The event a message's content opens with, in any form a client writes it.
 export const getContentQuote = (content: string): Quote | undefined => {
   const entity = content.match(LEADING_QUOTE)?.[1]
 
@@ -52,11 +46,9 @@ export const getContentQuote = (content: string): Quote | undefined => {
 
 // NIP-C7 kind-9 chat message.
 export class MessageReader extends EventReader {
-  // The quote treated as a reply by this nip
-  parent() {
-    const quote = getContentQuote(this.content())
-
-    return quote && (this.quotes().find(spec({value: quote.value})) ?? quote)
+  // The message this one replies to, named by the first `q` tag.
+  parent(): Quote | undefined {
+    return this.quotes()[0]
   }
 }
 
@@ -65,27 +57,10 @@ export class MessageWriter extends EventWriter<MessageReader> {
   // NIP-29 room) or `forceRoutes`.
   readonly requiresRelays = true
 
-  // The message this one replies to. It owns both the reference the content opens
-  // with and the matching `q` tag.
+  // The message this one replies to, tagged ahead of whatever else it quotes.
   parentQuote?: Quote
 
-  constructor(kind: number, context: KindContext, reader?: MessageReader) {
-    super(kind, context, reader)
-
-    this.parentQuote = reader?.parent()
-
-    // The reference renders from the parent, so `content` keeps the body alone.
-    if (this.parentQuote) {
-      this.content = this.content.replace(LEADING_QUOTE, "").trimStart()
-    }
-  }
-
-  /**
-   * Replies to `event`: the rendered content opens with a `nostr:` reference to
-   * it, the `q` tag names its id and author, and `addMention` p-tags that author
-   * so the reply reaches them — a reference alone carries neither the author nor
-   * the mention. Both render from the quote, so call order doesn't matter.
-   */
+  // Replies to `event`, p-tagging its author so the reply reaches them.
   setParent(event: TrustedEvent) {
     this.clearParent()
     this.addMention(event.pubkey)
@@ -116,31 +91,12 @@ export class MessageWriter extends EventWriter<MessageReader> {
     const {parentQuote} = this
     const tags: string[][] = []
 
-    // The parent may be tagged already — quoted mid-content before it was promoted
-    // to the first line, or added with `addQuote` — so tag it only if nothing has.
+    // Tag the parent only if nothing has — `addQuote`, or the event being edited.
     if (parentQuote && !this.extraTags.some(spec(["q", parentQuote.value]))) {
       tags.push(renderQuote({...parentQuote, relay: undefined}))
     }
 
     return tags
-  }
-
-  renderContent() {
-    const {parentQuote} = this
-    let content = this.content
-    let entity: string | undefined
-
-    if (parentQuote) {
-      entity = Address.isAddress(parentQuote.value)
-        ? Address.from(parentQuote.value).toNaddr()
-        : neventEncode({id: parentQuote.value, author: parentQuote.pubkey})
-    }
-
-    if (entity) {
-      content = `${toNostrURI(entity)}\n\n${content}`
-    }
-
-    return content
   }
 }
 
