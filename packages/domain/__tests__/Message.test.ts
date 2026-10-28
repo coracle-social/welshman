@@ -1,9 +1,9 @@
 import {describe, it, expect} from "vitest"
 import {makeSecret, Address, LONG_FORM, MESSAGE, NOTE} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
-import {naddrEncode, neventEncode, noteEncode} from "nostr-tools/nip19"
+import {neventEncode} from "nostr-tools/nip19"
 import {Nip01Signer} from "@welshman/signer"
-import {Message, getContentQuote} from "../src/kinds/Message"
+import {Message} from "../src/kinds/Message"
 import {
   buildTemplate,
   publishRelays,
@@ -28,7 +28,6 @@ const nevent = neventEncode({id: parentId, relays: [PARENT_RELAY], author: paren
 // A replaceable event is quoted by address rather than id.
 const article = {kind: LONG_FORM, pubkey: parentPubkey, identifier: "x"}
 const address = new Address(article.kind, article.pubkey, article.identifier).toString()
-const naddr = naddrEncode({...article, relays: [PARENT_RELAY]})
 
 const makeEvent = (overrides: Partial<TrustedEvent> = {}): TrustedEvent =>
   ({
@@ -43,56 +42,6 @@ const makeEvent = (overrides: Partial<TrustedEvent> = {}): TrustedEvent =>
   }) as TrustedEvent
 
 const parentEvent = makeEvent({id: parentId, pubkey: parentPubkey, content: "the tide turns"})
-
-describe("getContentQuote", () => {
-  it("reads an nevent or note from the content's first line", () => {
-    expect(getContentQuote(`nostr:${nevent}\nyes`)).toEqual({
-      value: parentId,
-      relay: PARENT_RELAY,
-      pubkey: parentPubkey,
-    })
-
-    expect(getContentQuote(`nostr:${noteEncode(parentId)}\nyes`)).toEqual({value: parentId})
-  })
-
-  it("reads every reference form a client might write", () => {
-    const expected = {value: parentId, relay: PARENT_RELAY, pubkey: parentPubkey}
-
-    expect(getContentQuote(`NOSTR:${nevent}\nyes`)).toEqual(expected)
-    expect(getContentQuote(`web+nostr:${nevent}\nyes`)).toEqual(expected)
-    expect(getContentQuote(`nostr:${nevent}\r\nyes`)).toEqual(expected)
-    // A quote and nothing else, with or without the trailing blank line.
-    expect(getContentQuote(`nostr:${nevent}`)).toEqual(expected)
-    expect(getContentQuote(`nostr:${nevent}\n\n`)).toEqual(expected)
-  })
-
-  it("reads an naddr, which names an address rather than an id", () => {
-    expect(getContentQuote(`nostr:${naddr}\n\nyes`)).toEqual({
-      value: address,
-      relay: PARENT_RELAY,
-      pubkey: parentPubkey,
-    })
-  })
-
-  it("reads a reference written without the nostr: prefix", () => {
-    expect(getContentQuote(`${nevent}\nyes`)).toEqual({
-      value: parentId,
-      relay: PARENT_RELAY,
-      pubkey: parentPubkey,
-    })
-
-    expect(getContentQuote(`${noteEncode(parentId)}\nyes`)).toEqual({value: parentId})
-  })
-
-  it("ignores content that doesn't open with an event reference", () => {
-    expect(getContentQuote("GM")).toBeUndefined()
-    expect(getContentQuote("hello\nworld")).toBeUndefined()
-    expect(getContentQuote(`yes\nnostr:${nevent}`)).toBeUndefined()
-    expect(getContentQuote(`${nevent}yes`)).toBeUndefined()
-    expect(getContentQuote("nostr:nevent1notbech32\nyes")).toBeUndefined()
-    expect(getContentQuote(`nostr:${"npub1".padEnd(20, "q")}\nyes`)).toBeUndefined()
-  })
-})
 
 describe("Message", () => {
   it("reads content with nothing quoted", async () => {

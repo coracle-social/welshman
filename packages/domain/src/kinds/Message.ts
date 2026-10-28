@@ -1,48 +1,12 @@
 import {spec, uniq} from "@welshman/lib"
-import {Address, MESSAGE, getIdOrAddress, isRelayUrl} from "@welshman/util"
+import {MESSAGE, getIdOrAddress} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
-import {decodeNostrURI} from "nostr-tools/nip19"
 import {renderQuote} from "../behaviors/Quote.js"
 import type {Quote} from "../behaviors/Quote.js"
 import {EventReader} from "../core/EventReader.js"
 import {EventWriter} from "../core/EventWriter.js"
 import {EventQuery} from "../core/EventQuery.js"
 import {KindFactory} from "../core/Kind.js"
-
-// The same shape @welshman/content's `parseEvent` renders as a quote, anchored to
-// the start of the content and ending at whitespace or the end of the message.
-const LEADING_QUOTE = /^(?:web\+)?(?:nostr:)?(n(?:event|ote|addr)1[a-z0-9]+)(?=\s|$)/i
-
-// The event a message's content opens with, in any form a client writes it.
-export const getContentQuote = (content: string): Quote | undefined => {
-  const entity = content.match(LEADING_QUOTE)?.[1]
-
-  let quote: Quote | undefined
-
-  if (entity) {
-    const {type, data} = decodeNostrURI(entity)
-
-    if (type === "note") {
-      quote = {value: data}
-    }
-
-    if (type === "nevent") {
-      quote = {value: data.id, relay: data.relays?.find(isRelayUrl), pubkey: data.author}
-    }
-
-    if (type === "naddr") {
-      const {kind, pubkey, identifier, relays} = data
-
-      quote = {
-        value: new Address(kind, pubkey, identifier).toString(),
-        relay: relays?.find(isRelayUrl),
-        pubkey,
-      }
-    }
-  }
-
-  return quote
-}
 
 // NIP-C7 kind-9 chat message.
 export class MessageReader extends EventReader {

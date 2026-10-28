@@ -266,7 +266,7 @@ The `q` tag carries no relay, since a reply and the message it answers are both 
 
 NIP-18 quotes use the same tag, so `parent()` returns the first one and anything after it is a plain quote. A writer renders only the parent, and the caller tags the rest with `addQuote`.
 
-A reply written before the tag was enough opens its content with a reference to the parent as well. `getContentQuote(content)` reads it, in every form [@welshman/content](../content/) renders as a quote — an `nevent1`, `note1` or `naddr1`, with a `nostr:` or `web+nostr:` prefix or none, in any case — ending at the first whitespace or at the end of the message. A writer leaves the content alone, so an edit keeps whatever is in it.
+A reply written before the tag was enough names its parent in the content and carries no `q` tag, so it reads as a plain message. A writer leaves the content alone either way, so an edit keeps whatever is in it.
 
 Chat is scoped to the relay hosting it, so `MessageWriter` sets `requiresRelays = true` and `MessageQuery.renderRoutes()` returns nothing. A NIP-29 room pins both with `setRoom(url, roomId)`, described under [Publishing to the room relay](./rooms#publishing-to-the-room-relay); a relay hosting chat without NIP-29 pins them with `forceRoutes`/`setRoutes`.
 
