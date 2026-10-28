@@ -2,7 +2,7 @@ import {decode} from "nostr-tools/nip19"
 
 const last = <T>(xs: T[], ...args: unknown[]) => xs[xs.length - 1]
 
-const fromNostrURI = (s: string) => s.replace(/^nostr:\/?\/?/, "")
+const fromNostrURI = (s: string) => s.replace(/^(?:web\+)?(?:nostr:)?\/?\/?/, "")
 
 export const urlIsMedia = (url: string) =>
   Boolean(url.match(/\.(jpe?g|png|wav|mp3|mp4|mov|avi|webm|webp|gif|bmp|svg)$/))

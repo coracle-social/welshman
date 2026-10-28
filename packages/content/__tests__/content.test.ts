@@ -108,6 +108,15 @@ describe("Content Parsing", () => {
         type: ParsedType.Event,
       })
     })
+
+    it("should parse entities behind a web+nostr handler prefix", () => {
+      expect(parse({content: `web+nostr:${npub}`})[0]).toMatchObject({
+        type: ParsedType.Profile,
+      })
+      expect(parse({content: `web+nostr:${nevent}`})[0]).toMatchObject({
+        type: ParsedType.Event,
+      })
+    })
   })
 
   describe("Special Content Parsing", () => {
