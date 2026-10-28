@@ -245,9 +245,7 @@ describe("Message", () => {
       signer,
     )
 
-    expect(promoted.tags.filter(t => t[0] === "q")).toEqual([
-      ["q", parentId, PARENT_RELAY, parentPubkey],
-    ])
+    expect(promoted.tags.filter(t => t[0] === "q")).toEqual([["q", parentId, "", parentPubkey]])
 
     const quotedTwice = await buildTemplate(
       write(Message)
@@ -259,6 +257,49 @@ describe("Message", () => {
     )
 
     expect(quotedTwice.tags.filter(t => t[0] === "q")).toEqual([["q", parentId, "", parentPubkey]])
+  })
+
+  it("clears the parent an edit inherited, leaving what else it quotes", async () => {
+    const reply = makeEvent({
+      content: "yes",
+      tags: [
+        ["h", "general"],
+        ["q", parentId, PARENT_RELAY, parentPubkey],
+        ["q", quotedId, "", pubkey],
+        ["p", parentPubkey, ""],
+      ],
+    })
+
+    const tmpl = await buildTemplate(
+      write(Message, await read(Message, reply))
+        .clearParent()
+        .setRoom(ROOM_RELAY, "general"),
+      signer,
+    )
+
+    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([["q", quotedId, "", pubkey]])
+    expect(tmpl.tags.filter(t => t[0] === "p")).toEqual([])
+  })
+
+  it("moves an edit onto another parent", async () => {
+    const reply = makeEvent({
+      content: "yes",
+      tags: [
+        ["h", "general"],
+        ["q", quotedId, "", pubkey],
+        ["p", pubkey, ""],
+      ],
+    })
+
+    const tmpl = await buildTemplate(
+      write(Message, await read(Message, reply), markerResolver)
+        .setParent(parentEvent)
+        .setRoom(ROOM_RELAY, "general"),
+      signer,
+    )
+
+    expect(tmpl.tags.filter(t => t[0] === "q")).toEqual([["q", parentId, "", parentPubkey]])
+    expect(tmpl.tags.filter(t => t[0] === "p")).toEqual([["p", parentPubkey, PUBKEY_OUTBOX]])
   })
 
   it("reads back the quotes a writer is carrying", async () => {

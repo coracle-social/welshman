@@ -7,6 +7,7 @@ import {EventReader} from "../core/EventReader.js"
 import {EventWriter} from "../core/EventWriter.js"
 import {EventQuery} from "../core/EventQuery.js"
 import {KindFactory} from "../core/Kind.js"
+import type {KindContext} from "../core/Kind.js"
 
 // NIP-C7 kind-9 chat message.
 export class MessageReader extends EventReader {
@@ -23,6 +24,13 @@ export class MessageWriter extends EventWriter<MessageReader> {
 
   // The message this one replies to, tagged ahead of whatever else it quotes.
   parentQuote?: Quote
+
+  constructor(kind: number, context: KindContext, reader?: MessageReader) {
+    super(kind, context, reader)
+
+    // An edit owns the parent it inherits, so clearParent and setParent can move it.
+    this.parentQuote = reader?.parent()
+  }
 
   // Replies to `event`, p-tagging its author so the reply reaches them.
   setParent(event: TrustedEvent) {

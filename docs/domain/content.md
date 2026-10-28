@@ -260,7 +260,7 @@ await Message.configure(context)
   .renderTemplate()
 ```
 
-`setParent(event)` makes a reply. It holds the parent as a `Quote` (`writer.parentQuote`) and renders the `q` tag naming the parent and its author, plus the `addMention` p-tag a notification feed filters on, since a quote on its own carries neither the author nor the mention. Both render from that quote, so call order against `setContent` and `setRoom` doesn't matter. `clearParent()` drops what this writer declared; a quote carried over from the event being edited is the caller's, through `removeQuote`.
+`setParent(event)` makes a reply. It holds the parent as a `Quote` (`writer.parentQuote`) and renders the `q` tag naming the parent and its author, plus the `addMention` p-tag a notification feed filters on, since a quote on its own carries neither the author nor the mention. Both render from that quote, so call order against `setContent` and `setRoom` doesn't matter. A writer built from a reader takes that event's parent as its own, so `clearParent()` and a second `setParent` move the parent of an edit as well as of a new reply.
 
 The `q` tag carries no relay, since a reply and the message it answers are both on the relay hosting the chat. Its `value` is the parent's id, or its address when the parent is replaceable, the way `getIdOrAddress` picks between them, and `MessageQuery.forParent` asks for both forms, since another client may have quoted the same event by id. A parent that something already tags — the event being edited, a quote in the content promoted to a reply, an `addQuote` of the same event — is not tagged a second time.
 
