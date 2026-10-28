@@ -185,3 +185,37 @@ export const getPriority = (message: ClientMessage): number =>
 
 export const copyPriority = <T extends ClientMessage>(message: T, source: ClientMessage): T =>
   setPriority(message, getPriority(source))
+
+// multiplexing
+
+export const MessageMultiplex = Symbol("MessageMultiplex")
+
+/** Passing false sends a REQ as it was asked for, rather than merged with others by `socketPolicyMultiplex`. */
+export const setMultiplex = <T extends ClientMessage>(message: T, multiplex = true): T => {
+  if (!multiplex) {
+    ;(message as any)[MessageMultiplex] = false
+  }
+
+  return message
+}
+
+export const getMultiplex = (message: ClientMessage): boolean =>
+  (message as any)[MessageMultiplex] ?? true
+
+export const copyMultiplex = <T extends ClientMessage>(message: T, source: ClientMessage): T =>
+  setMultiplex(message, getMultiplex(source))
+
+// subscriptions
+
+export const MessageSubscriptions = Symbol("MessageSubscriptions")
+
+/** Records the subscriptions a merged REQ answers for. */
+export const setSubscriptions = (req: ClientReq, ids: string[]) => {
+  ;(req as any)[MessageSubscriptions] = ids
+
+  return req
+}
+
+/** The subscriptions a REQ answers for: its own, or its members' when it was merged. */
+export const getSubscriptions = (req: ClientReq): string[] =>
+  (req as any)[MessageSubscriptions] ?? [req[1]]

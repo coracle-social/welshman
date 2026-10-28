@@ -27,7 +27,7 @@ Sends subscriptions that wait together in the send queue as one merged `REQ`, so
 
 The policy hands the relay's events for the merged id to each member whose filters match, and its `EOSE` and `CLOSED` to every member. It also leaves the merged `CLOSED` in the receive queue, so the policies that counted the merged `REQ` see it end. A member's `CLOSE` goes no further while other members remain. After the merged `REQ` eoses, the policy sends it again under the same id with only the remaining filters, starting from now, which replaces the relay's subscription without replaying history. The last member's `CLOSE` closes the merged id, or drops the merged `REQ` if it has not gone out.
 
-The policy pushes merged `REQ`s onto the queue rather than sending them, so the auth buffer keeps the original `REQ`s to replay. It runs after the auth buffer and cancel-unsent, and ignores any message they take back out of a queue. Leaving it out of `pool.socketPolicies` sends every subscription as it was asked for.
+The policy pushes merged `REQ`s onto the queue rather than sending them, so the auth buffer keeps the original `REQ`s to replay. A merged `REQ` carries its members' ids, which `getSubscriptions` reads, so a request can tell when it went out. It runs after the auth buffer and cancel-unsent, and ignores any message they take back out of a queue. Leaving it out of `pool.socketPolicies` sends every subscription as it was asked for, and a request's `multiplex: false` (`setMultiplex(req, false)` on a single `REQ`) sends just its own that way.
 
 ### `socketPolicyConnectOnSend`
 

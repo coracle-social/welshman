@@ -2,8 +2,23 @@ import {describe, expect, it, vi, beforeEach, afterEach} from "vitest"
 import {Nip01Signer} from "@welshman/signer"
 import {makeEvent} from "@welshman/util"
 import {ClientMessageType} from "../src/message"
-import {MockAdapter} from "../src/adapter"
+import {MockAdapter, SocketAdapter} from "../src/adapter"
+import {Socket} from "../src/socket"
 import {requestOne, request, AUTO_CLOSE_TIMEOUT} from "../src/request"
+
+vi.mock("isomorphic-ws", () => {
+  const WebSocket = vi.fn(function (this: any) {
+    setTimeout(() => this.onopen())
+  })
+
+  WebSocket.prototype.send = vi.fn()
+
+  WebSocket.prototype.close = vi.fn(function (this: any) {
+    this.onclose()
+  })
+
+  return {default: WebSocket}
+})
 
 describe("requestOne", () => {
   beforeEach(() => {
@@ -188,6 +203,55 @@ describe("requestOne", () => {
     await vi.advanceTimersByTimeAsync(1)
 
     expect(closeSpy).toHaveBeenCalledTimes(1)
+  })
+
+  it("counts the timeout from when the relay is asked, not from when the request was queued", async () => {
+    const socket = new Socket("wss://test.relay", [])
+    const closeSpy = vi.fn()
+
+    requestOne({
+      relay: socket.url,
+      filters: [{kinds: [1]}],
+      context: {getAdapter: () => new SocketAdapter(socket)},
+      autoClose: true,
+      timeout: 1000,
+      onClose: closeSpy,
+    })
+
+    await vi.advanceTimersByTimeAsync(500)
+
+    // The socket's queue sends its first batch a beat after opening, at about 600ms
+    socket.attemptToOpen()
+
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(closeSpy).not.toHaveBeenCalled()
+
+    await vi.advanceTimersByTimeAsync(200)
+
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+
+    socket.cleanup()
+  })
+
+  it("still closes at the timeout when the request never leaves the queue", async () => {
+    const socket = new Socket("wss://test.relay", [])
+    const closeSpy = vi.fn()
+
+    requestOne({
+      relay: socket.url,
+      filters: [{kinds: [1]}],
+      context: {getAdapter: () => new SocketAdapter(socket)},
+      autoClose: true,
+      timeout: 1000,
+      onClose: closeSpy,
+    })
+
+    await vi.advanceTimersByTimeAsync(1000)
+
+    expect(closeSpy).toHaveBeenCalledTimes(1)
+
+    socket.cleanup()
   })
 
   it("keeps subscriptions open past eose when not auto-closing", async () => {

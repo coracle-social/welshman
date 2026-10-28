@@ -60,9 +60,10 @@ Every entry point (`request`, `requestOne`, `publish`, `publishOne`, `diff`/`pul
 - `relay` / `relays` — relay url(s)
 - `filters` — array of nostr `Filter` objects
 - `autoClose?: boolean` — close the subscription after EOSE, on socket disconnect, or at the timeout, whichever comes first
-- `timeout?: number` — close the subscription this many ms in (default 8 s with `autoClose`, none without)
+- `timeout?: number` — close the subscription this many ms after it is sent, so time queued on the socket doesn't count (default 8 s with `autoClose`, none without)
 - `signal?: AbortSignal` — cancellation
 - `priority?: number` — send priority on the socket's queue
+- `multiplex?: boolean` — `false` sends each subscription on its own rather than merged by `socketPolicyMultiplex` (default `true`)
 - `tracker?: Tracker` — cross-relay deduplication (shared automatically by `request`)
 - `context?: AdapterContext`
 - `resubscribeAttempts?: number` — how many times to retry a subscription the relay CLOSEs for a non-final reason (default `0`; each retry backs off `2 ** attempt` seconds)

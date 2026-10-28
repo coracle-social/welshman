@@ -4,6 +4,7 @@ import type {Filter} from "@welshman/util"
 import {
   ClientMessageType,
   RelayMessageType,
+  getMultiplex,
   getPriority,
   isClientClose,
   isClientReq,
@@ -11,6 +12,7 @@ import {
   isRelayEose,
   isRelayEvent,
   setPriority,
+  setSubscriptions,
 } from "./message.js"
 import type {ClientClose, ClientMessage, ClientReq, RelayMessage} from "./message.js"
 import {Socket, SocketEvent} from "./socket.js"
@@ -45,7 +47,8 @@ const fits = (filters: Filter[]) => unionFilters(filters).length <= MULTIPLEX_MA
  * at the same time use one of the relay's subscriptions rather than one each, and hands the
  * relay's answers back out under each subscription's own id. Merged REQs are pushed onto the
  * queue rather than sent, so the auth buffer keeps the original REQs to replay. Leave it out of a
- * pool's socket policies to send every subscription as it was asked for.
+ * pool's socket policies to send every subscription as it was asked for, or mark a single REQ with
+ * `setMultiplex(req, false)` (a request's `multiplex: false`) to send just that one as it was.
  * @param socket - a Socket object
  * @return a cleanup function
  */
@@ -75,11 +78,17 @@ export const socketPolicyMultiplex = (socket: Socket) => {
     }
   }
 
+  // A merged REQ asks for what its members ask for, and says whose it is so each can tell it went out
+  const refresh = (merged: Merged) => {
+    setFilters(merged.message, unionFilters(getMemberFilters(merged)))
+    setSubscriptions(merged.message, Array.from(merged.members.keys()))
+  }
+
   const join = (merged: Merged, req: ClientReq) => {
     queue.remove(req)
     merged.members.set(req[1], getFilters(req))
     mergedByMember.set(req[1], merged)
-    setFilters(merged.message, unionFilters(getMemberFilters(merged)))
+    refresh(merged)
 
     // The queue orders on push, so a more urgent member moves the merged REQ up
     if (getPriority(req) > getPriority(merged.message)) {
@@ -149,7 +158,7 @@ export const socketPolicyMultiplex = (socket: Socket) => {
           queue.push([ClientMessageType.Close, merged.id])
         }
       } else if (merged.status === "queued") {
-        setFilters(merged.message, unionFilters(getMemberFilters(merged)))
+        refresh(merged)
       } else if (merged.status === "eosed") {
         narrow(merged)
       } else {
@@ -171,17 +180,20 @@ export const socketPolicyMultiplex = (socket: Socket) => {
       // A REQ under an id that's already open replaces it
       leave(req[1])
 
-      if (open && fits([...getMemberFilters(open), ...filters])) {
-        join(open, req)
-      } else if (
-        candidate &&
-        isSending(candidate) &&
-        fits([...getFilters(candidate), ...filters])
-      ) {
-        open = merge([candidate, req])
-        candidate = undefined
-      } else {
-        candidate = req
+      // One marked to go out as it was neither joins a merged REQ nor waits for one to join it
+      if (getMultiplex(req)) {
+        if (open && fits([...getMemberFilters(open), ...filters])) {
+          join(open, req)
+        } else if (
+          candidate &&
+          isSending(candidate) &&
+          fits([...getFilters(candidate), ...filters])
+        ) {
+          open = merge([candidate, req])
+          candidate = undefined
+        } else {
+          candidate = req
+        }
       }
     }
   }

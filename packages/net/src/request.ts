@@ -8,8 +8,12 @@ import {
   getFilterResultCardinality,
 } from "@welshman/util"
 import {
+  ClientMessage,
   RelayMessage,
   ClientMessageType,
+  getSubscriptions,
+  isClientReq,
+  setMultiplex,
   setPriority,
   isRelayEvent,
   isRelayEose,
@@ -28,6 +32,8 @@ export type IsEventValid = (event: TrustedEvent, url: string) => boolean
 export type BaseRequestOptions = {
   signal?: AbortSignal
   priority?: number
+  // False sends each REQ as it was asked for, rather than merged with others queued beside it
+  multiplex?: boolean
   tracker?: Tracker
   context?: AdapterContext
   autoClose?: boolean
@@ -77,7 +83,24 @@ export const requestOne = (options: RequestOneOptions) => {
   const resubscribeAttempts = options.resubscribeAttempts || 0
 
   let closed = false
+  let sent = false
   let timeoutId: ReturnType<typeof setTimeout> | undefined
+
+  const sendReq = (id: string, filter: Filter) =>
+    adapter.send(
+      setMultiplex(
+        setPriority([ClientMessageType.Req, id, filter], options.priority),
+        options.multiplex,
+      ),
+    )
+
+  // An auto-closing request closes even if the relay never eoses, so it can't leak
+  const startTimeout = () => {
+    if (options.timeout || options.autoClose) {
+      clearTimeout(timeoutId)
+      timeoutId = setTimeout(close, options.timeout ?? AUTO_CLOSE_TIMEOUT)
+    }
+  }
 
   const closeId = (id: string) => {
     if (open.delete(id)) {
@@ -109,12 +132,7 @@ export const requestOne = (options: RequestOneOptions) => {
       if (!closed) {
         open.add(id)
         pending.add(id)
-        adapter.send(
-          setPriority(
-            [ClientMessageType.Req, id, catchUpFilter(filtersById.get(id)!, retry.since)],
-            options.priority,
-          ),
-        )
+        sendReq(id, catchUpFilter(filtersById.get(id)!, retry.since))
       }
     })
   }
@@ -202,7 +220,6 @@ export const requestOne = (options: RequestOneOptions) => {
     }),
   ]
 
-  // Listen to disconnects from any sockets
   for (const socket of adapter.sockets) {
     unsubscribers.push(
       on(socket, SocketEvent.Status, (status: SocketStatus) => {
@@ -212,6 +229,14 @@ export const requestOne = (options: RequestOneOptions) => {
           if (options.autoClose) {
             close()
           }
+        }
+      }),
+      // Time spent queued behind other messages isn't the relay's, so the timeout starts over once
+      // the relay has the request, alone or merged with others
+      on(socket, SocketEvent.Send, (message: ClientMessage) => {
+        if (!sent && isClientReq(message) && getSubscriptions(message).some(id => ids.has(id))) {
+          sent = true
+          startTimeout()
         }
       }),
     )
@@ -224,10 +249,8 @@ export const requestOne = (options: RequestOneOptions) => {
     unsubscribers.push(() => signal.removeEventListener("abort", close))
   }
 
-  // An auto-closing request closes even if the relay never eoses, so it can't leak
-  if (options.timeout || options.autoClose) {
-    timeoutId = setTimeout(close, options.timeout ?? AUTO_CLOSE_TIMEOUT)
-  }
+  // Started here too, so a request that never leaves the queue, as on a socket that never opens, still closes
+  startTimeout()
 
   for (const filter of options.filters) {
     const id = `REQ-${randomId().slice(0, 8)}`
@@ -236,7 +259,7 @@ export const requestOne = (options: RequestOneOptions) => {
     open.add(id)
     pending.add(id)
     filtersById.set(id, filter)
-    adapter.send(setPriority([ClientMessageType.Req, id, filter], options.priority))
+    sendReq(id, filter)
   }
 
   return deferred

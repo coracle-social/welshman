@@ -11,6 +11,7 @@ import {
   isClientNegClose,
   ClientMessageType,
   RelayMessage,
+  copyMultiplex,
   copyPriority,
   isRelayOk,
   isRelayEose,
@@ -276,8 +277,10 @@ export const socketPolicyLifecycle = (socket: Socket) => {
                 catchUpFilter(filter, lastReceive),
               )
 
-              // Rebuilding the message drops its priority symbol, so carry it over
-              socket.send(copyPriority([...message.slice(0, 2), ...filters], message))
+              // Rebuilding the message drops its symbols, so carry them over
+              socket.send(
+                copyMultiplex(copyPriority([...message.slice(0, 2), ...filters], message), message),
+              )
             } else {
               socket.send(message)
             }

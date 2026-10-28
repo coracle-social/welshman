@@ -3,7 +3,15 @@ import {on} from "@welshman/lib"
 import {Socket, SocketEvent} from "../src/socket"
 import type {SocketPolicy} from "../src/socket"
 import {MULTIPLEX_MAX_FILTERS, socketPolicyMultiplex} from "../src/multiplex"
-import {ClientMessage, RelayMessage, setPriority} from "../src/message"
+import {
+  ClientMessage,
+  ClientReq,
+  RelayMessage,
+  getSubscriptions,
+  isClientReq,
+  setMultiplex,
+  setPriority,
+} from "../src/message"
 
 vi.mock("isomorphic-ws", () => {
   const WebSocket = vi.fn(function (this: any) {
@@ -200,6 +208,38 @@ describe("socketPolicyMultiplex", () => {
     await drain()
 
     expect(written().map(m => m[0])).toEqual(["REQ", "EVENT"])
+  })
+
+  it("sends a subscription marked not to multiplex as it was asked for", async () => {
+    socket.send(["REQ", "a", {kinds: [0], authors: ["x"]}])
+    socket.send(setMultiplex(["REQ", "b", {kinds: [0], authors: ["y"]}], false))
+    socket.send(["REQ", "c", {kinds: [0], authors: ["z"]}])
+    await drain()
+
+    const merged = written().find(m => m[1] !== "b")!
+
+    expect(written()).toEqual([
+      ["REQ", "b", {kinds: [0], authors: ["y"]}],
+      ["REQ", merged[1], {kinds: [0], authors: ["x", "z"]}],
+    ])
+  })
+
+  it("says which subscriptions a merged subscription carries", async () => {
+    const sent: ClientReq[] = []
+
+    socket.on(SocketEvent.Send, (message: ClientMessage) => {
+      if (isClientReq(message)) {
+        sent.push(message)
+      }
+    })
+
+    socket.send(["REQ", "a", {kinds: [1]}])
+    socket.send(["REQ", "b", {kinds: [7]}])
+    socket.send(["REQ", "c", {kinds: [9]}])
+    socket.send(["CLOSE", "b"])
+    await drain()
+
+    expect(sent.map(getSubscriptions)).toEqual([["a", "c"]])
   })
 
   it("drops a replay of a merged subscription nobody is left on", async () => {

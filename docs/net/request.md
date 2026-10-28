@@ -13,10 +13,11 @@ Requests events from a single relay using the given filters. Returns a promise t
 - `filters` - Array of Nostr filters. Each filter is its own subscription, which [`socketPolicyMultiplex`](./policy#socketpolicymultiplex) may send together with others
 - `signal?` - AbortSignal for cancellation
 - `priority?` - Send priority on the socket's queue
+- `multiplex?` - Pass `false` to send each subscription as it was asked for, rather than letting [`socketPolicyMultiplex`](./policy#socketpolicymultiplex) merge it with others. Defaults to `true`
 - `tracker?` - Event tracker for deduplication
 - `context?` - Adapter context
 - `autoClose?` - Close the subscription after EOSE, on socket disconnect, or at the timeout, whichever comes first
-- `timeout?` - Close the subscription this many milliseconds in. Defaults to 8 seconds with `autoClose`, and to none without
+- `timeout?` - Close the subscription this many milliseconds after the relay is sent it, so time spent waiting in the socket's queue doesn't count. A request that is never sent, as on a socket that never opens, closes this long after it was made. Defaults to 8 seconds with `autoClose`, and to none without
 - `resubscribeAttempts?` - How many times to ask again for a subscription the relay dropped for a reason that might not hold next time, such as a rate limit. Defaults to 0. Refusals NIP-01 marks as final (`restricted:`, `blocked:`, and the rest of `RelayReasonPrefix`) are never retried, and each retry reaches back to the time of the refusal. Only meaningful without `autoClose`.
 - `isEventValid?` - Signature check, defaulting to `verifyEvent`
 - Callback functions: `onEvent`, `onDeleted`, `onInvalid`, `onFiltered`, `onDuplicate`, `onDisconnect`, `onEose`, `onClosed`, `onClose`
