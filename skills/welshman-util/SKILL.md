@@ -177,7 +177,7 @@ PINBOARD = 30067       PIN = 39067
 **Slash commands**
 
 ```
-COMMAND = 31992
+COMMAND = 31992       COMMANDS = 10992
 ```
 
 **Replaceable lists (kinds 10000–10099)**

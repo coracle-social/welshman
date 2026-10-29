@@ -152,6 +152,7 @@ export const MESSAGING_RELAYS = 10050
 export const BOLT12_OFFER = 10058
 export const BLOSSOM_SERVERS = 10063
 export const FILE_SERVERS = 10096
+export const COMMANDS = 10992
 export const WALLET_INFO = 13194
 export const RELAY_MEMBERS = 13534
 export const PROMENADE_REGISTER_ACCOUNT = 16430

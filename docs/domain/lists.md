@@ -69,6 +69,7 @@ Lists marked **private** subclass `ListReader` / `ListWriter` and expose the pub
 | `EmojiList` | 10030 | NIP-51 | no | `emojis()`, `emojiSets()` | `addEmoji(shortcode, url)`, `removeEmoji(shortcode)`, `addEmojiSet(address)`, `removeEmojiSet(value)` |
 | `MessagingRelayList` | 10050 | NIP-17 | no | `urls()` | `addUrl(url)`, `removeUrl(url)`, `setUrls(urls)` |
 | `BlossomServerList` | 10063 | Blossom BUD-03 | no | `urls()`, `includes(url)` | `addUrl(url)`, `removeUrl(url)`, `setUrls(urls)` |
+| `CommandList` | 10992 | NIP-CD | yes | `addresses()`, `includes(address)` | `addCommand(address, relayHint?)`, `addCommandPrivately(address, relayHint?)`, `removeCommand(address)` |
 | `RelaySet` | 30002 | NIP-51 | no | `title()`, `description()`, `image()`, `urls()` | `setTitle`, `setDescription`, `setImage`, `addUrl(url)`, `removeUrl(url)`, `setUrls(urls)` |
 | `BookmarkSet` | 30003 | NIP-51 | yes | `title()`, `description()`, `image()`, `bookmarks()`, `ids()`, `addresses()`, `topics()`, `urls()` | `setTitle`, `setDescription`, `setImage`, `bookmarkPublicly(tag)`, `bookmarkPrivately(tag)`, `removeBookmark(value)` |
 
