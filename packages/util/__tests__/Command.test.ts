@@ -104,7 +104,13 @@ describe("parseCommandArgs", () => {
 
 describe("command scopes", () => {
   it("round trips every scope type", () => {
-    const scopes = ["kind:9", `author:${pubkey}`, "tag:h:62af9b0", "relay:wss://relay.example/"]
+    const scopes = [
+      "kind:9",
+      `author:${pubkey}`,
+      "tag:h",
+      "tag:h:62af9b0",
+      "relay:wss://relay.example/",
+    ]
 
     for (const scope of scopes) {
       expect(renderCommandScope(parseCommandScope(scope)!)).toBe(scope)
@@ -124,8 +130,18 @@ describe("command scopes", () => {
     expect(parseCommandScope("kind:nine")).toBeUndefined()
     expect(parseCommandScope("relay:nope")).toBeUndefined()
     expect(parseCommandScope("author:nope")).toBeUndefined()
-    expect(parseCommandScope("tag:h")).toBeUndefined()
+    expect(parseCommandScope("tag:")).toBeUndefined()
     expect(parseCommandScope("kind")).toBeUndefined()
+  })
+
+  it("parses a bare tag scope as a presence test", () => {
+    const scopes = [parseCommandScope("tag:h")!]
+
+    expect(scopes[0]).toEqual({type: "tag", name: "h"})
+    expect(matchesCommandScopes(scopes, {kind: 9, tags: [["h", "62af9b0"]]})).toBe(true)
+    expect(matchesCommandScopes(scopes, {kind: 9, tags: [["h", ""]]})).toBe(false)
+    expect(matchesCommandScopes(scopes, {kind: 9, tags: [["t", "nostr"]]})).toBe(false)
+    expect(matchesCommandScopes(scopes, {kind: 9})).toBe(false)
   })
 
   it("ors within a scope type and ands across them", () => {
@@ -254,6 +270,12 @@ describe("commandScopesToFilter", () => {
     })
 
     expect(commandScopeRelays(scopes)).toEqual(["wss://relay.example/"])
+  })
+
+  it("drops a tag group one of whose alternatives is bare", () => {
+    const scopes = ["tag:h", "tag:h:62af9b0", "tag:t:nostr"].map(scope => parseCommandScope(scope)!)
+
+    expect(commandScopesToFilter(scopes)).toEqual({"#t": ["nostr"]})
   })
 
   it("is empty for an unscoped command", () => {

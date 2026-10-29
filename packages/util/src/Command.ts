@@ -1,4 +1,4 @@
-import {groupBy, isHex32, spec, tryCatch} from "@welshman/lib"
+import {groupBy, isHex32, tryCatch} from "@welshman/lib"
 import {decode, npubEncode} from "nostr-tools/nip19"
 import {Address} from "./Address.js"
 import {Pubkey} from "./Pubkey.js"
@@ -67,7 +67,8 @@ export type CommandScope =
   | {type: "kind"; kind: number}
   | {type: "relay"; url: string}
   | {type: "author"; pubkey: string}
-  | {type: "tag"; name: string; value: string}
+  // An absent value asks only that the tag be present with a non-empty value
+  | {type: "tag"; name: string; value?: string}
 
 // What a scope is tested against: an event, plus the relay it came from or is bound for
 export type CommandScopeTarget = {
@@ -96,7 +97,9 @@ export const parseCommandScope = (scope: string): CommandScope | undefined => {
   }
 
   if (type === "tag") {
-    return name && rest.length > 0 ? {type, name, value: rest.join(":")} : undefined
+    if (!name) return undefined
+
+    return rest.length > 0 ? {type, name, value: rest.join(":")} : {type, name}
   }
 
   return undefined
@@ -106,6 +109,8 @@ export const renderCommandScope = (scope: CommandScope) => {
   if (scope.type === "kind") return `kind:${scope.kind}`
   if (scope.type === "relay") return `relay:${scope.url}`
   if (scope.type === "author") return `author:${scope.pubkey}`
+
+  if (scope.value === undefined) return `tag:${scope.name}`
 
   return `tag:${scope.name}:${scope.value}`
 }
@@ -119,7 +124,10 @@ const matchesCommandScope = (scope: CommandScope, target: CommandScopeTarget) =>
   if (scope.type === "relay") return target.url === scope.url
   if (scope.type === "author") return target.pubkey === scope.pubkey
 
-  return Boolean(target.tags?.some(spec([scope.name, scope.value])))
+  const matchesTag = ([name, value]: string[]) =>
+    name === scope.name && (scope.value === undefined ? Boolean(value) : value === scope.value)
+
+  return Boolean(target.tags?.some(matchesTag))
 }
 
 // Scopes of one type are ored, types are anded, and a type that isn't mentioned
@@ -155,9 +163,11 @@ export const commandScopesToFilter = (scopes: CommandScope[]) => {
 
     if (key.startsWith("tag:")) {
       const name = key.slice(4)
+      const values = alternatives.flatMap(s => (s.type === "tag" && s.value ? [s.value] : []))
 
-      if (name.length === 1) {
-        filter[`#${name}`] = alternatives.flatMap(s => (s.type === "tag" ? [s.value] : []))
+      // A tag filter can't ask for mere presence, so one bare alternative widens the group
+      if (name.length === 1 && values.length === alternatives.length) {
+        filter[`#${name}`] = values
       }
     }
   }

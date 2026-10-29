@@ -123,6 +123,25 @@ describe("Command", () => {
     expect(template.tags).toContainEqual(["s", "relay:wss://relay.example/"])
   })
 
+  it("round trips a bare tag scope", async () => {
+    const template = await buildTemplate(
+      write(Command)
+        .setIdentifier("8f2c1a")
+        .setCommand("ban")
+        .setTitle("Ban a user")
+        .setDescription("Removes a user.")
+        .setScopes([{type: "tag", name: "h"}]),
+    )
+
+    expect(template.tags).toContainEqual(["s", "tag:h"])
+
+    const command = await read(Command, makeEvent({tags: template.tags}))
+
+    expect(command.scopes()).toEqual([{type: "tag", name: "h"}])
+    expect(command.matches({kind: 9, tags: [["h", "62af9b0"]]})).toBe(true)
+    expect(command.matches({kind: 9})).toBe(false)
+  })
+
   it("rejects a trigger that could never fire", async () => {
     const writer = write(Command)
       .setIdentifier("a")
