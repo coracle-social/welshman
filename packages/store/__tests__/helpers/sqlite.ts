@@ -120,4 +120,4 @@ export const spyConnection = <M extends SqliteExtension = Record<never, never>>(
 })
 
 export const makeSqliteRepository = (engine = makeEngine()) =>
-  new SqliteRepository({connection: engineConnection(engine), batchDelay: 0})
+  SqliteRepository.open({connection: engineConnection(engine), batchDelay: 0})

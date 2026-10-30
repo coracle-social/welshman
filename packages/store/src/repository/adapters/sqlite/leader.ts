@@ -23,12 +23,21 @@ type Call = {
   reject: (error: Error) => void
 }
 
-type ChannelMessage =
-  | {type: "leader"; tab: string}
-  | {type: "ask"}
+// A call the leader's worker answered, in the order it answered, with the change it committed
+type Answered = {type: "answered"; to: string; id: string; change?: SqliteChange}
+
+// Sent on the channel every tab shares
+type SharedMessage = {type: "leader"; tab: string} | {type: "ask"} | Answered
+
+// Sent on one tab's own channel
+type InboxMessage =
   | {type: "request"; from: string; request: SqliteRequest}
-  | {type: "reply"; to: string; reply: SqliteReply}
-  | {type: "change"; change: SqliteChange}
+  | {type: "response"; response: SqliteResponse}
+
+const openChannel = (address: string) =>
+  typeof BroadcastChannel === "undefined"
+    ? undefined
+    : new BroadcastChannel(`welshman-sqlite:${address}`)
 
 /** Connect to sqlite database `name` through the tab that holds its lock and runs the worker. */
 export const connectSqlite = <M extends SqliteExtension = Record<never, never>>({
@@ -39,18 +48,37 @@ export const connectSqlite = <M extends SqliteExtension = Record<never, never>>(
   const calls = new Map<string, Call>()
   const listeners = new Set<(change: SqliteChange) => void>()
   const lock = new AbortController()
-  const channel =
-    typeof BroadcastChannel === "undefined"
-      ? undefined
-      : new BroadcastChannel(`welshman-sqlite:${name}`)
+  const shared = openChannel(name)
+  const inbox = openChannel(`${name}:${tab}`)
+  const outboxes = new Map<string, BroadcastChannel>()
+  let leading = false
   let worker: Maybe<Worker>
+  let failure: Maybe<string>
   let leader: Maybe<string>
   let release: Maybe<() => void>
   let closed = false
   let counter = 0
 
-  // Which tab asked each call the leader is running for others
-  const askedBy = new Map<string, string>()
+  // Which tab asked each call the leader's worker is running
+  const askers = new Map<string, string>()
+
+  // The answers in commit order, and the responses to this tab's calls among them
+  const answers: Answered[] = []
+  const responses = new Map<string, SqliteResponse>()
+
+  const outbox = (to: string) => {
+    let channel = outboxes.get(to)
+
+    if (!channel) {
+      channel = openChannel(`${name}:${to}`)
+
+      if (channel) {
+        outboxes.set(to, channel)
+      }
+    }
+
+    return channel
+  }
 
   const notify = (change: SqliteChange) => {
     for (const listener of listeners) {
@@ -58,17 +86,10 @@ export const connectSqlite = <M extends SqliteExtension = Record<never, never>>(
     }
   }
 
-  // Until a leader is known, a call waits in `calls` for one to announce itself
-  const send = (request: SqliteRequest) => {
-    if (worker) {
-      worker.postMessage(request)
-    } else if (leader) {
-      channel?.postMessage({type: "request", from: tab, request} satisfies ChannelMessage)
-    }
-  }
-
   const settle = (response: SqliteResponse) => {
     const call = calls.get(response.id)
+
+    responses.delete(response.id)
 
     if (call) {
       calls.delete(response.id)
@@ -81,16 +102,77 @@ export const connectSqlite = <M extends SqliteExtension = Record<never, never>>(
     }
   }
 
-  // A tab hears a change it made itself as the answer to its call, and the rest as changes
-  const receive = ({response, change}: SqliteReply, to: string) => {
-    if (to === tab) {
-      settle(response)
-    } else if (change) {
-      notify(change)
+  // Hear answers in commit order, a tab's own as its call's answer, waiting for its response
+  const drain = () => {
+    let waiting = false
+
+    while (!waiting && answers.length > 0) {
+      const {to, id, change} = answers[0]
+      const response = responses.get(id)
+
+      if (to !== tab || !calls.has(id)) {
+        answers.shift()
+
+        if (to !== tab && change) notify(change)
+      } else if (response) {
+        answers.shift()
+        settle(response)
+      } else {
+        waiting = true
+      }
     }
   }
 
-  // Resend unanswered calls to a new leader; a write the old one committed reports nothing new
+  // The asker gets the response to itself, and every tab the answer's place in the order
+  const answer = ({response, change}: SqliteReply) => {
+    const to = askers.get(response.id)
+
+    askers.delete(response.id)
+
+    if (to === tab) {
+      if (change) {
+        shared?.postMessage({type: "answered", to, id: response.id, change} satisfies SharedMessage)
+      }
+
+      settle(response)
+      drain()
+    } else if (to) {
+      outbox(to)?.postMessage({type: "response", response} satisfies InboxMessage)
+      shared?.postMessage({type: "answered", to, id: response.id, change} satisfies SharedMessage)
+
+      if (change) notify(change)
+    }
+  }
+
+  // A worker that failed answers nothing, so its calls and any after get the failure instead
+  const fail = (error: string) => {
+    failure = error
+
+    for (const id of Array.from(askers.keys())) {
+      answer({response: {id, error}})
+    }
+  }
+
+  const run = (request: SqliteRequest, from: string) => {
+    askers.set(request.id, from)
+
+    if (failure) {
+      answer({response: {id: request.id, error: failure}})
+    } else {
+      worker?.postMessage(request)
+    }
+  }
+
+  // Until a leader is known, a call waits in `calls` for one to announce itself
+  const send = (request: SqliteRequest) => {
+    if (leading) {
+      run(request, tab)
+    } else if (leader) {
+      outbox(leader)?.postMessage({type: "request", from: tab, request} satisfies InboxMessage)
+    }
+  }
+
+  // Calls made before this leader was known, or sent to one that has gone, go to it in order
   const follow = (tabThatLeads: string) => {
     if (leader !== tabThatLeads) {
       leader = tabThatLeads
@@ -102,55 +184,56 @@ export const connectSqlite = <M extends SqliteExtension = Record<never, never>>(
   }
 
   const lead = () => {
-    worker = createWorker()
-    worker.postMessage({type: "open", name} satisfies SqliteOpen)
+    leading = true
 
-    worker.onmessage = ({data}: MessageEvent<SqliteReply>) => {
-      const to = askedBy.get(data.response.id) ?? tab
-
-      askedBy.delete(data.response.id)
-
-      // The asker takes its answer from this, and every other tab the change
-      if (to !== tab) {
-        channel?.postMessage({type: "reply", to, reply: data} satisfies ChannelMessage)
-      } else if (data.change) {
-        channel?.postMessage({type: "change", change: data.change} satisfies ChannelMessage)
-      }
-
-      receive(data, to)
+    try {
+      worker = createWorker()
+      worker.onmessage = ({data}: MessageEvent<SqliteReply>) => answer(data)
+      worker.onerror = (event: ErrorEvent) => fail(event.message || "The sqlite worker failed")
+      worker.postMessage({type: "open", name} satisfies SqliteOpen)
+    } catch (e) {
+      fail(String(e))
     }
 
     follow(tab)
-    channel?.postMessage({type: "leader", tab} satisfies ChannelMessage)
+    shared?.postMessage({type: "leader", tab} satisfies SharedMessage)
   }
 
-  if (channel) {
-    channel.onmessage = ({data}: MessageEvent<ChannelMessage>) => {
+  if (shared && inbox) {
+    shared.onmessage = ({data}: MessageEvent<SharedMessage>) => {
       switch (data.type) {
         case "leader":
           follow(data.tab)
           break
         case "ask":
-          if (worker) {
-            channel.postMessage({type: "leader", tab} satisfies ChannelMessage)
+          if (leading) {
+            shared.postMessage({type: "leader", tab} satisfies SharedMessage)
           }
           break
-        case "request":
-          if (worker) {
-            askedBy.set(data.request.id, data.from)
-            worker.postMessage(data.request)
-          }
-          break
-        case "reply":
-          receive(data.reply, data.to)
-          break
-        case "change":
-          notify(data.change)
+        case "answered":
+          answers.push(data)
+          drain()
           break
       }
     }
 
-    channel.postMessage({type: "ask"} satisfies ChannelMessage)
+    inbox.onmessage = ({data}: MessageEvent<InboxMessage>) => {
+      switch (data.type) {
+        case "request":
+          if (leading) {
+            run(data.request, data.from)
+          }
+          break
+        case "response":
+          if (calls.has(data.response.id)) {
+            responses.set(data.response.id, data.response)
+            drain()
+          }
+          break
+      }
+    }
+
+    shared.postMessage({type: "ask"} satisfies SharedMessage)
   }
 
   // Hold the lock until the connection or the tab closes, which takes the worker with it
@@ -193,7 +276,9 @@ export const connectSqlite = <M extends SqliteExtension = Record<never, never>>(
     lock.abort()
     release?.()
     worker?.terminate()
-    channel?.close()
+    shared?.close()
+    inbox?.close()
+    outboxes.forEach(channel => channel.close())
     listeners.clear()
 
     for (const {reject} of calls.values()) {
@@ -201,6 +286,8 @@ export const connectSqlite = <M extends SqliteExtension = Record<never, never>>(
     }
 
     calls.clear()
+    responses.clear()
+    answers.length = 0
   }
 
   return {call, subscribe, close}

@@ -1,4 +1,4 @@
-import {on, pick, pushToMapKey, mapPop, some, spec} from "@welshman/lib"
+import {on, call, pick, pushToMapKey, mapPop, some, spec} from "@welshman/lib"
 import type {Maybe} from "@welshman/lib"
 import {getAddress, isReplaceable, matchFilters} from "@welshman/util"
 import type {Filter, TrustedEvent} from "@welshman/util"
@@ -48,7 +48,6 @@ export type RepositoryEvents = {
 /** Where an app's events live. Reads are async; `tracker` and `isDeleted` are synchronous. */
 export interface Repository {
   tracker: Tracker
-  ready: Promise<void>
   query(filters: Filter[], options?: QueryOptions): Promise<TrustedEvent[]>
   count(filters: Filter[], options?: QueryOptions): Promise<number>
   /** How many visible events carry each value of the single-letter tag `name`. */
@@ -75,7 +74,7 @@ export interface Repository {
 export type ObserveOptions = {
   filters: Filter[]
   onUpdate: (update: RepositoryUpdate) => void
-  /** Receives the read's events, reconciled with changes reported while it was in flight. */
+  /** Receives the read's events reconciled with changes made meanwhile, and again after a clear. */
   onLoad?: (events: TrustedEvent[]) => void
   /** Receives a read that fails. Without it, the failure is logged. */
   onError?: (error: unknown) => void
@@ -113,59 +112,74 @@ export const observeRepository = (
   repository: Repository,
   {filters, onUpdate, onLoad, onError = onReadError, includeDeleted, relay}: ObserveOptions,
 ): Unsubscriber => {
-  const controller = new AbortController()
   const matches = (event: TrustedEvent) =>
     matchFilters(filters, event) && (!relay || repository.tracker.hasRelay(event.id, relay))
 
-  let inFlight: Maybe<InFlight> = new InFlight()
+  let controller = new AbortController()
+  let inFlight: Maybe<InFlight>
 
-  const unsubscribe = on(repository, "update", ({added, removed}: RepositoryUpdate) => {
-    const update = {
-      added: added.filter(matches),
-      removed: includeDeleted ? new Set<string>() : removed,
-    }
+  // Read what's stored, superseding any read still in flight
+  const load = () => {
+    const current = new InFlight()
 
-    for (const event of update.added) {
-      inFlight?.add(event)
-    }
+    controller.abort()
+    controller = new AbortController()
+    inFlight = current
 
-    for (const id of update.removed) {
-      inFlight?.remove(id)
-    }
+    const {signal} = controller
 
-    if (update.added.length > 0 || update.removed.size > 0) {
-      onUpdate(update)
-    }
-  })
+    repository.query(filters, {includeDeleted, relay, signal}).then(
+      events => {
+        if (!signal.aborted) {
+          inFlight = undefined
 
-  repository.query(filters, {includeDeleted, relay, signal: controller.signal}).then(
-    events => {
-      if (inFlight && !controller.signal.aborted) {
-        const current = inFlight
+          if (onLoad) {
+            onLoad(current.settle(events))
+          } else {
+            const added = current.unreported(events)
 
-        inFlight = undefined
-
-        if (onLoad) {
-          onLoad(current.settle(events))
-        } else {
-          const added = current.unreported(events)
-
-          if (added.length > 0) {
-            onUpdate({added, removed: new Set()})
+            if (added.length > 0) {
+              onUpdate({added, removed: new Set()})
+            }
           }
         }
+      },
+      error => {
+        if (!signal.aborted) {
+          onError(error)
+        }
+      },
+    )
+  }
+
+  const unsubscribers = [
+    on(repository, "update", ({added, removed}: RepositoryUpdate) => {
+      const update = {
+        added: added.filter(matches),
+        removed: includeDeleted ? new Set<string>() : removed,
       }
-    },
-    error => {
-      if (!controller.signal.aborted) {
-        onError(error)
+
+      for (const event of update.added) {
+        inFlight?.add(event)
       }
-    },
-  )
+
+      for (const id of update.removed) {
+        inFlight?.remove(id)
+      }
+
+      if (update.added.length > 0 || update.removed.size > 0) {
+        onUpdate(update)
+      }
+    }),
+    // A clear leaves what was read stale, so read again
+    on(repository, "clear", load),
+  ]
+
+  load()
 
   return () => {
     controller.abort()
-    unsubscribe()
+    unsubscribers.forEach(call)
   }
 }
 

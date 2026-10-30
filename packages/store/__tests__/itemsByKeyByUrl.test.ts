@@ -211,6 +211,35 @@ describe("deriveItemsByKeyByUrl", () => {
     unsub()
   })
 
+  it("re-keys in place when revalidateOn fires, never showing an empty collection", async () => {
+    const repository = new MemoryRepository()
+    const event = makeEvent({id: "a".repeat(64), tags: [["d", "g"]]})
+    const version = writable(0)
+
+    repository.publishSync(event)
+    repository.tracker.track(event.id, "wss://a.example")
+
+    const store = deriveItemsByKeyByUrl<TrustedEvent>({
+      filters: [{kinds: [ROOM_META]}],
+      repository,
+      eventToItem: e => e,
+      getKey: (e, url) => `${url}'${dTag(e)}'${get(version)}`,
+      revalidateOn: version,
+    })
+
+    const sizes: number[] = []
+    const unsub = store.subscribe($items => sizes.push($items.size))
+
+    await tick()
+
+    version.set(1)
+
+    expect(get(store).get("wss://a.example'g'1")?.id).toBe(event.id)
+    expect(sizes).toEqual([0, 1, 1])
+
+    unsub()
+  })
+
   it("keys an event once across a resubscribe", async () => {
     const repository = new MemoryRepository()
     const {tracker} = repository

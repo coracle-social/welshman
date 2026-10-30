@@ -45,7 +45,6 @@ type AppliedFilter = {
 /** A `Repository` that keeps everything in memory, indexed for the filters nostr asks. */
 export class MemoryRepository extends Emitter implements Repository {
   tracker = new Tracker()
-  ready = Promise.resolve()
   eventsById = new Map<string, TrustedEvent>()
   eventsByAddress = new Map<string, TrustedEvent>()
   eventsByTag = new Map<string, TrustedEvent[]>()
@@ -209,7 +208,7 @@ export class MemoryRepository extends Emitter implements Repository {
   isExpired = (event: TrustedEvent) => {
     const ts = this.expired.get(event.id)
 
-    return Boolean(ts && ts < now())
+    return ts !== undefined && ts < now()
   }
 
   // Utilities

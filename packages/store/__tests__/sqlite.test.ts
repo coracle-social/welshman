@@ -1,6 +1,6 @@
 // @vitest-environment node
 import {describe, it, expect, vi} from "vitest"
-import {now, noop, choice, range} from "@welshman/lib"
+import {now, choice, range} from "@welshman/lib"
 import {getAddress, makeEvent, verifiedSymbol, DELETE, MUTES} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
 import {SqliteRepository} from "../src"
@@ -28,7 +28,7 @@ const URL = "wss://relay.example/"
 describe("SqliteEngine", () => {
   it("keeps only one superseded version per address", async () => {
     const engine = makeEngine()
-    const store = makeSqliteRepository(engine)
+    const store = await makeSqliteRepository(engine)
     const pubkey = randomHex()
     const [v1, v2, v3] = [300, 200, 100].map(ago =>
       createEvent(MUTES, {pubkey, created_at: now() - ago}),
@@ -43,9 +43,7 @@ describe("SqliteEngine", () => {
     expect(ids.sort()).toEqual([v2.id, v3.id].sort())
 
     // What v1 asserted goes with it, and v2's delete of v1 stays, in the table and the mirror alike
-    const reopened = makeSqliteRepository(engine)
-
-    await reopened.ready
+    const reopened = await makeSqliteRepository(engine)
 
     expect(engine.db.all("SELECT 1 FROM deletes WHERE id = ?", [v1.id])).toEqual([])
     expect(store.isDeleted(v1)).toBe(true)
@@ -79,7 +77,7 @@ describe("SqliteEngine", () => {
 
   it("prunes the version an expired one kept back, so it can be stored again", async () => {
     const engine = makeEngine()
-    const store = makeSqliteRepository(engine)
+    const store = await makeSqliteRepository(engine)
     const pubkey = randomHex()
     const v1 = createEvent(MUTES, {pubkey, created_at: now() - 100})
     const v2 = createEvent(MUTES, {
@@ -92,7 +90,7 @@ describe("SqliteEngine", () => {
     await store.publish(v2)
 
     // Another tab starting prunes, and this one hears what that dropped
-    await makeSqliteRepository(engine).ready
+    await makeSqliteRepository(engine)
 
     expect(engine.db.all("SELECT id FROM events")).toEqual([])
     await vi.waitFor(() => expect(store.isDeleted(v1)).toBe(false))
@@ -106,9 +104,7 @@ describe("SqliteEngine", () => {
 
     engine.write([["publish", expired]])
 
-    const store = makeSqliteRepository(engine)
-
-    await store.ready
+    const store = await makeSqliteRepository(engine)
 
     expect(await store.query([{ids: [expired.id]}], {includeExpired: true})).toEqual([])
   })
@@ -116,7 +112,7 @@ describe("SqliteEngine", () => {
 
 describe("SqliteRepository", () => {
   it("evicts matching events outright and reports them removed", async () => {
-    const store = makeSqliteRepository()
+    const store = await makeSqliteRepository()
     const pubkey = randomHex()
     const older = createEvent(MUTES, {pubkey, created_at: now() - 100})
     const newer = createEvent(MUTES, {pubkey, created_at: now()})
@@ -140,7 +136,7 @@ describe("SqliteRepository", () => {
 
   it("evicts the version a current one kept back along with it", async () => {
     const engine = makeEngine()
-    const store = makeSqliteRepository(engine)
+    const store = await makeSqliteRepository(engine)
     const pubkey = randomHex()
     const v1 = createEvent(MUTES, {pubkey, created_at: now() - 100})
     const v2 = createEvent(MUTES, {pubkey, created_at: now()})
@@ -155,7 +151,7 @@ describe("SqliteRepository", () => {
   })
 
   it("reports what an evicted delete was hiding", async () => {
-    const store = makeSqliteRepository()
+    const store = await makeSqliteRepository()
     const note = createEvent(1)
     const deletion = createEvent(DELETE, {pubkey: note.pubkey, tags: [["e", note.id]]})
     const updates: RepositoryUpdate[] = []
@@ -173,11 +169,10 @@ describe("SqliteRepository", () => {
   })
 
   it("reports an event removed and published again in one batch as added", async () => {
-    const store = new SqliteRepository({connection: engineConnection(), batchDelay: 10_000})
+    const store = await SqliteRepository.open({connection: engineConnection()})
     const event = createEvent(1)
     const updates: RepositoryUpdate[] = []
 
-    await store.ready
     store.publish(event)
     await store.pendingWrites()
     store.on("update", (update: RepositoryUpdate) => updates.push(update))
@@ -194,14 +189,13 @@ describe("SqliteRepository", () => {
   })
 
   it("doesn't report a version one batch restores and supersedes again", async () => {
-    const store = new SqliteRepository({connection: engineConnection(), batchDelay: 10_000})
+    const store = await SqliteRepository.open({connection: engineConnection()})
     const pubkey = randomHex()
     const [a, b, c] = [300, 200, 100].map(ago =>
       createEvent(MUTES, {pubkey, created_at: now() - ago}),
     )
     const updates: RepositoryUpdate[] = []
 
-    await store.ready
     store.publish(a)
     store.publish(b)
     await store.pendingWrites()
@@ -216,7 +210,7 @@ describe("SqliteRepository", () => {
   })
 
   it("searches content however its letters are cased, as matchFilter does", async () => {
-    const store = makeSqliteRepository()
+    const store = await makeSqliteRepository()
     const cyrillic = createEvent(1, {content: "Привет мир"})
     const accented = createEvent(1, {content: "École ouverte"})
 
@@ -231,10 +225,8 @@ describe("SqliteRepository", () => {
     const engine = makeEngine()
     const connection = engineConnection(engine)
     const close = vi.spyOn(connection, "close")
-    const store = new SqliteRepository({connection, batchDelay: 10_000})
+    const store = await SqliteRepository.open({connection, batchDelay: 10_000})
     const event = createEvent(1)
-
-    await store.ready
 
     const published = store.publish(event)
 
@@ -242,11 +234,13 @@ describe("SqliteRepository", () => {
 
     expect(await published).toBe(true)
     expect(close).toHaveBeenCalled()
-    expect(plain(await makeSqliteRepository(engine).query([{ids: [event.id]}]))).toEqual([event])
+    expect(plain(await (await makeSqliteRepository(engine)).query([{ids: [event.id]}]))).toEqual([
+      event,
+    ])
   })
 
   it("answers isDeleted synchronously once a write lands", async () => {
-    const store = makeSqliteRepository()
+    const store = await makeSqliteRepository()
     const event = createEvent(1)
     const deletion = createEvent(DELETE, {pubkey: event.pubkey, tags: [["e", event.id]]})
 
@@ -268,32 +262,43 @@ describe("SqliteRepository", () => {
     const event = createEvent(1)
     const deletion = createEvent(DELETE, {pubkey: event.pubkey, tags: [["e", event.id]]})
 
-    await makeSqliteRepository(engine).publish(event)
-    await makeSqliteRepository(engine).publish(deletion)
+    await (await makeSqliteRepository(engine)).publish(event)
+    await (await makeSqliteRepository(engine)).publish(deletion)
 
-    const store = makeSqliteRepository(engine)
-
-    await store.ready
+    const store = await makeSqliteRepository(engine)
 
     expect(store.isDeleted(event)).toBe(true)
+  })
+
+  it("leaves a write batch to go out when it's due, though asked what's pending", async () => {
+    const methods: string[] = []
+    const connection = spyConnection(engineConnection(), method => methods.push(method))
+    const store = await SqliteRepository.open({connection, batchDelay: 20})
+    const published = store.publish(createEvent(1))
+    const writes = store.pendingWrites()
+
+    expect(methods).not.toContain("write")
+
+    await writes
+
+    expect(methods.filter(method => method === "write")).toHaveLength(1)
+    expect(await published).toBe(true)
   })
 
   it("hydrates the tracker from what it reads, quietly and without writing it back", async () => {
     const engine = makeEngine()
     const event = {...createEvent(1), [verifiedSymbol]: true}
-    const writer = makeSqliteRepository(engine)
+    const writer = await makeSqliteRepository(engine)
 
     writer.tracker.track(event.id, URL)
     await writer.publish(event)
 
     const methods: string[] = []
     const connection = spyConnection(engineConnection(engine), method => methods.push(method))
-    const reader = new SqliteRepository({connection, batchDelay: 0})
+    const reader = await SqliteRepository.open({connection, batchDelay: 0})
     const added = vi.fn()
 
     reader.tracker.on("add", added)
-
-    await reader.ready
 
     const [found] = await reader.query([{ids: [event.id]}])
 
@@ -309,7 +314,7 @@ describe("SqliteRepository", () => {
 
   it("reports a restored version with every relay it was seen on", async () => {
     const engine = makeEngine()
-    const writer = makeSqliteRepository(engine)
+    const writer = await makeSqliteRepository(engine)
     const pubkey = randomHex()
     const v1 = createEvent(MUTES, {pubkey, created_at: now() - 100})
     const v2 = createEvent(MUTES, {pubkey, created_at: now()})
@@ -318,7 +323,7 @@ describe("SqliteRepository", () => {
     await writer.publish(v1)
     await writer.publish(v2)
 
-    const reader = makeSqliteRepository(engine)
+    const reader = await makeSqliteRepository(engine)
     const relays: string[][] = []
 
     reader.on("update", ({added}: RepositoryUpdate) => {
@@ -333,7 +338,7 @@ describe("SqliteRepository", () => {
   })
 
   it("keeps provenance for writes made while it clears", async () => {
-    const store = makeSqliteRepository()
+    const store = await makeSqliteRepository()
     const event = createEvent(1)
     const clearing = store.clear()
 
@@ -348,20 +353,16 @@ describe("SqliteRepository", () => {
     expect(plain(await store.query([{kinds: [1]}], {relay: URL}))).toEqual([event])
   })
 
-  it("logs a database that fails to start", async () => {
-    const error = vi.spyOn(console, "error").mockImplementation(noop)
+  it("refuses to open a database that fails to start", async () => {
     const call = (() => Promise.reject(new Error("no storage"))) as SqliteRpc
-    const store = new SqliteRepository({connection: {...engineConnection(), call}})
 
-    // Nothing has to await `ready` for the failure to be handled
-    await vi.waitFor(() => expect(error).toHaveBeenCalled())
-    await expect(store.ready).rejects.toThrow("no storage")
-
-    error.mockRestore()
+    await expect(
+      SqliteRepository.open({connection: {...engineConnection(), call}}),
+    ).rejects.toThrow("no storage")
   })
 
   it("marks an event verified only once a copy checked before it was stored arrives", async () => {
-    const store = makeSqliteRepository()
+    const store = await makeSqliteRepository()
     const event = createEvent(1)
 
     await store.publish(event)
@@ -377,7 +378,7 @@ describe("SqliteRepository", () => {
   })
 
   it("does not mark an unsigned event verified", async () => {
-    const store = makeSqliteRepository()
+    const store = await makeSqliteRepository()
     const rumor = {...createEvent(1), sig: undefined}
 
     await store.publish(rumor)
@@ -389,7 +390,7 @@ describe("SqliteRepository", () => {
 
   it("persists provenance the tracker gains and loses", async () => {
     const engine = makeEngine()
-    const store = makeSqliteRepository(engine)
+    const store = await makeSqliteRepository(engine)
     const event = createEvent(1)
     const other = "wss://other.example/"
 
@@ -411,7 +412,10 @@ describe("SqliteRepository", () => {
 
   it("lets a read see writes still waiting to be sent", async () => {
     const engine = makeEngine()
-    const store = new SqliteRepository({connection: engineConnection(engine), batchDelay: 10_000})
+    const store = await SqliteRepository.open({
+      connection: engineConnection(engine),
+      batchDelay: 10_000,
+    })
     const event = createEvent(1)
     const published = store.publish(event)
 
@@ -422,15 +426,13 @@ describe("SqliteRepository", () => {
   it("sends writes made together as one batch", async () => {
     const engine = makeEngine()
     const methods: string[] = []
-    const store = new SqliteRepository({
+    const store = await SqliteRepository.open({
       connection: spyConnection(engineConnection(engine), method => methods.push(method)),
       batchDelay: 5,
     })
     const updates: RepositoryUpdate[] = []
 
     store.on("update", (update: RepositoryUpdate) => updates.push(update))
-
-    await store.ready
 
     const events = [createEvent(1), createEvent(1), createEvent(1)]
 
@@ -447,7 +449,7 @@ describe("SqliteRepository", () => {
   it("rejects a batch the database refuses, and keeps going after it", async () => {
     const connection = engineConnection(makeEngine())
     let fail = true
-    const store = new SqliteRepository({
+    const store = await SqliteRepository.open({
       connection: {
         ...connection,
         call: ((method, ...args) => {
@@ -498,10 +500,10 @@ describe("extending the sqlite worker", () => {
   }
 
   const makeStore = () =>
-    new SqliteRepository({connection: engineConnection(makeEngine(), extend), batchDelay: 10_000})
+    SqliteRepository.open({connection: engineConnection(makeEngine(), extend), batchDelay: 10_000})
 
   it("serves an app's methods over the same database, after waiting writes", async () => {
-    const store = makeStore()
+    const store = await makeStore()
     const event = createEvent(1)
 
     store.publish(event)
@@ -514,7 +516,7 @@ describe("extending the sqlite worker", () => {
   })
 
   it("lets an app's rows follow the events they describe", async () => {
-    const store = makeStore()
+    const store = await makeStore()
     const event = createEvent(1)
 
     store.publish(event)
@@ -525,10 +527,9 @@ describe("extending the sqlite worker", () => {
   })
 
   it("keeps the engine's methods from being shadowed", async () => {
-    const store = makeStore()
+    const store = await makeStore()
     const event = createEvent(1)
 
-    await store.ready
     store.publish(event)
 
     expect(plain(await store.query([{ids: [event.id]}]))).toEqual([event])
@@ -543,17 +544,17 @@ describe("extending the sqlite worker", () => {
 
 describe("SqliteRepository across tabs", () => {
   // Two repositories over one database, as two tabs sharing it would hold
-  const makeTabs = (connect = (engine: SqliteEngine) => engineConnection(engine)) => {
+  const makeTabs = async (connect = (engine: SqliteEngine) => engineConnection(engine)) => {
     const engine = makeEngine()
 
     return [
-      new SqliteRepository({connection: connect(engine), batchDelay: 0}),
-      new SqliteRepository({connection: connect(engine), batchDelay: 0}),
+      await SqliteRepository.open({connection: connect(engine), batchDelay: 0}),
+      await SqliteRepository.open({connection: connect(engine), batchDelay: 0}),
     ]
   }
 
   it("reports another tab's writes with their provenance", async () => {
-    const [a, b] = makeTabs()
+    const [a, b] = await makeTabs()
     const event = {...createEvent(1), [verifiedSymbol]: true}
     const updates: RepositoryUpdate[] = []
 
@@ -569,8 +570,25 @@ describe("SqliteRepository across tabs", () => {
     expect(b.tracker.hasRelay(event.id, URL)).toBe(true)
   })
 
+  it("reports another tab's clear to what observes it", async () => {
+    const [a, b] = await makeTabs()
+    const loads: number[] = []
+
+    await a.publish(createEvent(1))
+
+    b.observe({
+      filters: [{kinds: [1]}],
+      onUpdate: () => {},
+      onLoad: events => loads.push(events.length),
+    })
+
+    await vi.waitFor(() => expect(loads).toEqual([1]))
+    await a.clear()
+    await vi.waitFor(() => expect(loads).toEqual([1, 0]))
+  })
+
   it("keeps isDeleted current with another tab's deletes", async () => {
-    const [a, b] = makeTabs()
+    const [a, b] = await makeTabs()
     const event = createEvent(1)
     const deletion = createEvent(DELETE, {pubkey: event.pubkey, tags: [["e", event.id]]})
 
@@ -586,12 +604,10 @@ describe("SqliteRepository across tabs", () => {
 
   it("doesn't write another tab's provenance back", async () => {
     const methods: string[] = []
-    const [a, b] = makeTabs(engine =>
+    const [a, b] = await makeTabs(engine =>
       spyConnection(engineConnection(engine), method => methods.push(method)),
     )
     const event = createEvent(1)
-
-    await Promise.all([a.ready, b.ready])
 
     a.tracker.track(event.id, URL)
     await a.publish(event)
@@ -605,7 +621,7 @@ describe("SqliteRepository across tabs", () => {
   })
 
   it("stops hearing other tabs once closed", async () => {
-    const [a, b] = makeTabs()
+    const [a, b] = await makeTabs()
     const updates: RepositoryUpdate[] = []
 
     b.on("update", (update: RepositoryUpdate) => updates.push(update))
@@ -621,7 +637,7 @@ describe("SqliteRepository across tabs", () => {
 
   it("tells other tabs what pruning uncovered", async () => {
     const engine = makeEngine()
-    const [a, b] = [makeSqliteRepository(engine), makeSqliteRepository(engine)]
+    const [a, b] = [await makeSqliteRepository(engine), await makeSqliteRepository(engine)]
     const note = createEvent(1)
     const deletion = createEvent(DELETE, {
       pubkey: note.pubkey,
@@ -636,7 +652,7 @@ describe("SqliteRepository across tabs", () => {
     await vi.waitFor(() => expect(b.isDeleted(note)).toBe(true))
 
     // A third tab starting prunes the expired delete
-    await makeSqliteRepository(engine).ready
+    await makeSqliteRepository(engine)
 
     await vi.waitFor(() => expect(a.isDeleted(note)).toBe(false))
     await vi.waitFor(() => expect(b.isDeleted(note)).toBe(false))
@@ -644,7 +660,7 @@ describe("SqliteRepository across tabs", () => {
   })
 
   it("clears with another tab", async () => {
-    const [a, b] = makeTabs()
+    const [a, b] = await makeTabs()
     const event = createEvent(1)
     const cleared = vi.fn()
 

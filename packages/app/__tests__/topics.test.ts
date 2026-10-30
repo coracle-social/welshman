@@ -52,4 +52,22 @@ describe("Topics", () => {
     unsubscribe()
     app.cleanup()
   })
+
+  it("counts a topic however its tags are cased", async () => {
+    const app = new App()
+
+    await app.repository.publish(makeNote([["t", "Nostr"]]))
+    await app.repository.publish(makeNote([["t", "nostr"]]))
+
+    const topics = app.use(Topics)
+    const unsubscribe = topics.byName.$.subscribe(() => {})
+
+    await Promise.resolve()
+
+    expect(topics.byName.get().get("nostr")?.count).toBe(2)
+    expect(topics.byName.get().has("Nostr")).toBe(false)
+
+    unsubscribe()
+    app.cleanup()
+  })
 })

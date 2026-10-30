@@ -234,7 +234,7 @@ against whichever zappers have loaded so far.
 
 ## Topics
 
-Hashtags with usage counts, each counted by the stored events that carry it.
+Hashtags with usage counts, each counted by the stored events that carry it. Names are lowercased, so tags that differ only in case count as one topic.
 
 ```typescript
 const topics = app.use(Topics)

@@ -176,6 +176,74 @@ describe("connectSqlite", () => {
     expect(new Set(workers.requests).size).toBe(workers.requests.length)
   })
 
+  it("answers every call with the failure of a worker that can't load", async () => {
+    const name = randomHex()
+    const createWorker = () => {
+      const worker = {
+        onerror: undefined as undefined | ((event: {message: string}) => void),
+        postMessage: () => {},
+        terminate: () => {},
+      }
+
+      setTimeout(() => worker.onerror?.({message: "worker not found"}))
+
+      return worker as unknown as Worker
+    }
+
+    const leader = connect(name, createWorker)
+    const follower = connect(name, createWorker)
+
+    await expect(leader.call("count", [{}])).rejects.toThrow("worker not found")
+    await expect(follower.call("count", [{}])).rejects.toThrow("worker not found")
+  })
+
+  it("sends a follower its answer alone, in order even when it arrives late", async () => {
+    const name = randomHex()
+    const workers = makeWorkers()
+    const shared: object[] = []
+    const postMessage = BroadcastChannel.prototype.postMessage
+    const spy = vi.spyOn(BroadcastChannel.prototype, "postMessage").mockImplementation(function (
+      this: BroadcastChannel,
+      message: {type: string},
+    ) {
+      if (this.name === `welshman-sqlite:${name}`) {
+        shared.push(message)
+      }
+
+      // A response that comes after its place in the order holds back what follows it
+      if (message.type === "response") {
+        setTimeout(() => postMessage.call(this, message), 200)
+      } else {
+        postMessage.call(this, message)
+      }
+    })
+
+    const leader = connect(name, workers.createWorker)
+    const follower = connect(name, workers.createWorker)
+    const heard: string[] = []
+    const event = createEvent()
+
+    follower.subscribe(change => {
+      if (change.type === "write") heard.push(...change.result.added)
+    })
+
+    const counted = follower.call("count", [{}])
+
+    await vi.waitFor(() => expect(shared.some(message => "to" in message)).toBe(true), {
+      interval: 1,
+    })
+    await leader.call("write", publish(event))
+    await new Promise(resolve => setTimeout(resolve, 10))
+
+    // The write came after the count, so the follower hears it only once the count is answered
+    expect(heard).toEqual([])
+    expect(await counted).toBe(0)
+    expect(heard).toEqual([event.id])
+    expect(shared.some(message => "response" in message)).toBe(false)
+
+    spy.mockRestore()
+  })
+
   it("lets go of the lock when closed, so another tab leads, and refuses calls after", async () => {
     const name = randomHex()
     const workers = makeWorkers()

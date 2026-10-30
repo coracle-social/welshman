@@ -48,14 +48,19 @@ export class Wraps {
         if (!tagValues(hexTags("p"), wrap.tags).includes(app.user.pubkey)) return
 
         try {
-          const nip59 = Nip59.fromSigner(app.user.signer)
-          const rumor = await nip59.unwrap(wrap as SignedEvent, {priority: -1})
+          const stored = await this.app.wrapManager.getRumor(wrap.id)
 
-          this.app.wrapManager.add({
-            wrap: wrap as SignedEvent,
-            rumor,
-            recipient: app.user.pubkey,
-          })
+          // A wrap is unwrapped again when the repository no longer has its rumor
+          if (!stored) {
+            const nip59 = Nip59.fromSigner(app.user.signer)
+            const rumor = await nip59.unwrap(wrap as SignedEvent, {priority: -1})
+
+            this.app.wrapManager.add({
+              wrap: wrap as SignedEvent,
+              rumor,
+              recipient: app.user.pubkey,
+            })
+          }
         } catch (e) {
           const attempts = (this.unwrapAttempts.get(wrap.id) ?? 0) + 1
 
@@ -91,7 +96,6 @@ export class Wraps {
   enqueue = (wrap: TrustedEvent) => {
     // A wrap that failed is either waiting on a retry or has been given up on
     if (this.unwrapAttempts.has(wrap.id)) return
-    if (this.app.wrapManager.hasWrap(wrap.id)) return
 
     this.queue.push(wrap)
   }

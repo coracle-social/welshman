@@ -77,6 +77,16 @@ export class Wot {
 
     const unsubscribe = app.repository.observe({
       filters: [{kinds: [FOLLOWS, MUTES]}],
+      // A load replaces the graph, which is how a clear reaches it too
+      onLoad: events => {
+        this.reset()
+
+        for (const event of events) {
+          this.addList(event)
+        }
+
+        notify()
+      },
       onUpdate: ({added, removed}) => {
         let changed = false
 
@@ -98,6 +108,15 @@ export class Wot {
     })
 
     app.onCleanup(unsubscribe)
+  }
+
+  private reset = () => {
+    this.followsByPubkey.clear()
+    this.followersByPubkey.clear()
+    this.mutesByPubkey.clear()
+    this.mutersByPubkey.clear()
+    this.lists.clear()
+    this.listKeys.clear()
   }
 
   // Take a list's edges, unless what's in place came from a newer version of it

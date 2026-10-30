@@ -38,6 +38,20 @@ const makeUser = () => User.fromSigner(Nip01Signer.ephemeral())
 const settle = () => new Promise(resolve => setTimeout(resolve, 500))
 
 describe("Wot", () => {
+  it("drops the graph when the repository is cleared", async () => {
+    const app = new App()
+
+    await app.repository.publish(makeList(pk(1), FOLLOWS, [3, 4]))
+
+    const wot = app.use(Wot)
+
+    await Promise.resolve()
+    await app.repository.clear()
+
+    expect(wot.follows(pk(1)).get()).toEqual([])
+    expect(wot.followers(pk(3), WotScope.Global).get()).toEqual([])
+  })
+
   it("builds the graph from lists already in the repository", async () => {
     const app = new App()
 

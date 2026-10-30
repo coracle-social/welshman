@@ -421,6 +421,26 @@ describe("deriveEventsByIdForUrl", () => {
     unsub()
   })
 
+  it("picks up every stored event the relay is seen to hold, whatever the limit", async () => {
+    const repository = new MemoryRepository()
+    const notes = ["a", "b", "c"].map((c, i) => makeEvent({id: c.repeat(64), created_at: i}))
+
+    notes.forEach(repository.publishSync)
+
+    const store = deriveEventsByIdForUrl({url, filters: [{kinds: [NOTE], limit: 1}], repository})
+    const unsub = store.subscribe(() => {})
+
+    await settle()
+
+    notes.forEach(note => repository.tracker.track(note.id, url))
+
+    await new Promise(resolve => setTimeout(resolve, 150))
+
+    expect(get(store).size).toBe(3)
+
+    unsub()
+  })
+
   it("drops an event the tracker no longer has on the relay", async () => {
     const repository = new MemoryRepository()
     const note = makeEvent({id: "a".repeat(64)})

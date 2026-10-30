@@ -1,4 +1,4 @@
-import {on, add, throttle} from "@welshman/lib"
+import {on, add, call, throttle} from "@welshman/lib"
 import type {Maybe} from "@welshman/lib"
 import {normalizeTopic} from "@welshman/util"
 import {readable, derived, deriveItems, projection} from "@welshman/store"
@@ -19,7 +19,7 @@ const toTopicsByName = (counts: Map<string, number>) => {
   const topicsByName = new Map<string, Topic>()
 
   for (const [value, count] of counts) {
-    const name = normalizeTopic(value)
+    const name = normalizeTopic(value).toLowerCase()
 
     topicsByName.set(name, {name, count: add(topicsByName.get(name)?.count, count)})
   }
@@ -61,19 +61,22 @@ export class Topics {
           }
         })
 
-        // Removals carry only ids, so any of them might have been tagged
-        const unsubscribe = on(app.repository, "update", ({added, removed}: RepositoryUpdate) => {
-          if (removed.size > 0 || added.some(event => event.tags.some(tag => tag[0] === "t"))) {
-            recount()
-          }
-        })
+        const unsubscribers = [
+          // Removals carry only ids, so any of them might have been tagged
+          on(app.repository, "update", ({added, removed}: RepositoryUpdate) => {
+            if (removed.size > 0 || added.some(event => event.tags.some(tag => tag[0] === "t"))) {
+              recount()
+            }
+          }),
+          on(app.repository, "clear", recount),
+        ]
 
         recount()
 
         return () => {
           stopped = true
           current?.abort()
-          unsubscribe()
+          unsubscribers.forEach(call)
         }
       }),
       () => topicsByName,

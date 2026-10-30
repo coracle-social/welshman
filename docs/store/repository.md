@@ -8,7 +8,6 @@ Two implementations share these semantics. `MemoryRepository` keeps everything i
 
 **Properties:**
 - `tracker` - The [`Tracker`](./tracker) recording which relays each event was seen on
-- `ready` - Resolves once the repository can answer reads
 
 **Events:**
 - `"update"` - Emitted with a `RepositoryUpdate` whenever a write changes what a query returns
@@ -24,7 +23,7 @@ Two implementations share these semantics. `MemoryRepository` keeps everything i
 - `removeEvent(idOrAddress)` - Removes an event, restores the version it replaced, and withdraws any deletes it asserted
 - `pendingWrites()` - A promise that settles once every write made so far has been reported as an `"update"`, or `undefined` when none is outstanding. `MemoryRepository` reports each write as it is made, so it always returns `undefined`
 - `clear()` - Removes every event and every tracked relay
-- `observe({filters, onUpdate, onLoad, onError, includeDeleted, relay})` - Reads the stored events matching `filters`, then calls `onUpdate` with each change to them, and returns a function that stops it. `onLoad` receives everything the read found, reconciled with the changes reported while it was in flight; without it, the read reaches `onUpdate` as the events it adds. A failed read goes to `onError`, or is logged without it. The [derivations](./derivations) are built on it
+- `observe({filters, onUpdate, onLoad, onError, includeDeleted, relay})` - Reads the stored events matching `filters`, then calls `onUpdate` with each change to them, and returns a function that stops it. `onLoad` receives everything the read found, reconciled with the changes reported while it was in flight, and nothing once the repository is cleared; without it, the read reaches `onUpdate` as the events it adds. A failed read goes to `onError`, or is logged without it. The [derivations](./derivations) are built on it
 
 ## Deletes and replaceables
 
@@ -53,13 +52,13 @@ Besides the async interface it has synchronous versions (`querySync`, `getEventS
 
 ## SqliteRepository
 
-`SqliteRepository` is a client for a `SqliteEngine` reached through a `SqliteConnection`, and `connectSqlite({name, createWorker})` opens one in a browser. The worker, `@welshman/store/sqlite-worker`, opens the database in OPFS through a sqlite-wasm SAH pool of its own, which needs no cross-origin isolation but holds the database exclusively. Tabs sharing a database therefore elect a leader with a web lock. The leader runs the worker, and the other tabs send their calls over a `BroadcastChannel`. Every answer comes back through the leader in the order the worker committed it, so each tab hears the changes the others commit in that order, and reports them as `"update"`s of its own. When the leader closes, the next tab opens the database and answers the calls left pending. A write the old leader committed but never answered runs again there and reports nothing new.
+`SqliteRepository` is a client for a `SqliteEngine` reached through a `SqliteConnection`, and `connectSqlite({name, createWorker})` opens one in a browser. The worker, `@welshman/store/sqlite-worker`, opens the database in OPFS through a sqlite-wasm SAH pool of its own, which needs no cross-origin isolation but holds the database exclusively. Tabs sharing a database therefore elect a leader with a web lock. The leader runs the worker, and the other tabs send it their calls. Each answer goes to the tab that asked, and the leader tells every tab where it falls in the order the worker committed it, so each tab hears the changes the others commit in that order, and reports them as `"update"`s of its own. When the leader closes, the next tab opens the database and answers the calls left pending. A write the old leader committed but never answered runs again there and reports nothing new. A worker that fails to load answers every call with its failure.
 
 ```typescript
 import {SqliteRepository, connectSqlite} from "@welshman/store"
 import SqliteWorker from "@welshman/store/sqlite-worker?worker"
 
-const repository = new SqliteRepository({
+const repository = await SqliteRepository.open({
   connection: connectSqlite({name: `events-${pubkey}`, createWorker: () => new SqliteWorker()}),
   batchDelay: 10,
 })
@@ -70,8 +69,8 @@ await repository.close()
 
 The `?worker` import is Vite's; other bundlers construct the worker their own way.
 
-- **Write batching.** Writes collect for `batchDelay` milliseconds (10 by default) and commit as one transaction. A read sends any waiting writes first, so it sees them.
-- **Synchronous state.** Relays recorded on the tracker are written to the database. Every query result, and every write that reports an event, adds that event's stored relays to the tracker without emitting `"add"`, since nothing new was seen. Another tab's relay records reach the tracker as `"add"` and `"remove"`. `isDeleted` answers from a copy of the delete table that is loaded at `ready` and updated by each write, this tab's or another's.
+- **Write batching.** Writes collect for `batchDelay` milliseconds (10 by default) and commit as one transaction. A read sends any waiting writes first, so it sees them, while `pendingWrites()` waits for the batch to go out when it is due.
+- **Synchronous state.** Relays recorded on the tracker are written to the database. Every query result, and every write that reports an event, adds that event's stored relays to the tracker without emitting `"add"`, since nothing new was seen. Another tab's relay records reach the tracker as `"add"` and `"remove"`. `isDeleted` answers from a copy of the delete table that `SqliteRepository.open` loads before it resolves, updated by each write, this tab's or another's.
 - **Retention.** The repository keeps one superseded version per address. Opening it drops expired events and relay records whose event is gone, and every open tab hears what that changed. An expired current version takes the version it kept back with it.
 - **Signatures.** An event read back is marked verified only if the copy stored had already been verified, as everything `appPolicyIngest` stores has.
 - **Memory.** The repository holds only what it's reading, but a derivation holds everything its filters match while it's subscribed, and `@welshman/app`'s collections stay subscribed for the life of the app.
@@ -110,7 +109,7 @@ import {SqliteRepository, connectSqlite} from "@welshman/store"
 import SummariesWorker from "./summaries.worker?worker"
 import type {extend} from "./summaries.worker"
 
-const repository = new SqliteRepository({
+const repository = await SqliteRepository.open({
   connection: connectSqlite<ReturnType<typeof extend>>({name, createWorker: () => new SummariesWorker()}),
 })
 

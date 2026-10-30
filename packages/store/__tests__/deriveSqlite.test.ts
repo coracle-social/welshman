@@ -32,7 +32,7 @@ const url = "wss://a.example"
 
 describe("derivations over a sqlite repository", () => {
   it("seeds from the database, then follows what's written", async () => {
-    const repository = makeSqliteRepository()
+    const repository = await makeSqliteRepository()
     const first = makeEvent({id: "a".repeat(64)})
     const second = makeEvent({id: "b".repeat(64)})
 
@@ -55,7 +55,7 @@ describe("derivations over a sqlite repository", () => {
 
   it("keys events read back from a database by the relays it recorded", async () => {
     const engine = makeEngine()
-    const writer = makeSqliteRepository(engine)
+    const writer = await makeSqliteRepository(engine)
     const event = makeEvent({id: "a".repeat(64), kind: ROOM_META, tags: [["d", "g"]]})
 
     await writer.ready
@@ -63,7 +63,7 @@ describe("derivations over a sqlite repository", () => {
     await writer.publish(event)
 
     // A fresh client over the same database knows nothing of the event until it reads it
-    const repository = makeSqliteRepository(engine)
+    const repository = await makeSqliteRepository(engine)
     const collection = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
@@ -75,7 +75,7 @@ describe("derivations over a sqlite repository", () => {
   })
 
   it("picks up a stored event once the tracker sees it on the relay", async () => {
-    const repository = makeSqliteRepository()
+    const repository = await makeSqliteRepository()
     const note = makeEvent({id: "a".repeat(64)})
 
     await repository.ready
@@ -98,8 +98,8 @@ describe("derivations over a sqlite repository", () => {
     unsub()
   })
 
-  it("reads an item written just before, though the write hasn't gone out", async () => {
-    const repository = new SqliteRepository({connection: engineConnection(), batchDelay: 10_000})
+  it("reads an item written just before, once its batch has gone out", async () => {
+    const repository = await SqliteRepository.open({connection: engineConnection()})
     const collection = deriveItemsByKey<TrustedEvent>({
       filters: [{kinds: [NOTE]}],
       repository,
@@ -121,7 +121,7 @@ describe("derivations over a sqlite repository", () => {
 
   it("asks the database once when a relay's view first reads what it holds", async () => {
     const engine = makeEngine()
-    const writer = makeSqliteRepository(engine)
+    const writer = await makeSqliteRepository(engine)
     const notes = ["a", "b", "c"].map(c => makeEvent({id: c.repeat(64)}))
 
     await writer.ready
@@ -132,7 +132,7 @@ describe("derivations over a sqlite repository", () => {
     }
 
     const methods: string[] = []
-    const repository = new SqliteRepository({
+    const repository = await SqliteRepository.open({
       connection: spyConnection(engineConnection(engine), method => methods.push(method)),
       batchDelay: 0,
     })

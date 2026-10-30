@@ -22,7 +22,7 @@ const createEvent = (kind: number, extra: Partial<TrustedEvent> = {}): TrustedEv
 
 describe("App over sqlite", () => {
   it("loads a room the fetch has stored but the database hasn't yet reported", async () => {
-    const app = new App({repository: makeSqliteRepository()})
+    const app = new App({repository: await makeSqliteRepository()})
     const meta = createEvent(ROOM_META, {pubkey: RELAY, tags: [["d", "general"]]})
     const rooms = app.use(Rooms)
 
@@ -44,12 +44,12 @@ describe("App over sqlite", () => {
   it("routes to where an event was seen, though nothing has read it yet", async () => {
     const engine = makeEngine()
     const event = createEvent(1)
-    const writer = makeSqliteRepository(engine)
+    const writer = await makeSqliteRepository(engine)
 
     writer.tracker.track(event.id, URL)
     await writer.publish(event)
 
-    const app = new App({repository: makeSqliteRepository(engine)})
+    const app = new App({repository: await makeSqliteRepository(engine)})
 
     expect(await app.use(Router).resolveRoute(seen({id: event.id}).route)).toEqual([URL])
 

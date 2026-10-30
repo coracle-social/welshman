@@ -1,4 +1,4 @@
-import {describe, expect, it} from "vitest"
+import {describe, expect, it, vi} from "vitest"
 import {defer, noop} from "@welshman/lib"
 import {MUTES} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
@@ -122,6 +122,59 @@ describe("reading a collection", () => {
     repository.publishSync(stuck)
 
     expect(collection.read(event.pubkey)).toBe(event)
+  })
+})
+
+describe("a collection's reads", () => {
+  it("answers from what it holds when the query fails", async () => {
+    const repository = new MemoryRepository()
+    const collection = makeCollection(repository)
+    const error = vi.spyOn(console, "error").mockImplementation(noop)
+
+    repository.query = () => Promise.reject(new Error("closed"))
+
+    expect(await collection.read("e".repeat(64))).toBeUndefined()
+    expect(error).toHaveBeenCalled()
+
+    error.mockRestore()
+  })
+
+  it("isn't held up by a parse that starts after it", async () => {
+    const repository = new MemoryRepository()
+    const late = makeEvent({id: "b".repeat(64), pubkey: "f".repeat(64)})
+    const collection = makeCollection(repository, async event =>
+      event.id === late.id ? new Promise<TrustedEvent>(() => {}) : event,
+    )
+    const unsub = collection.subscribe(noop)
+
+    await settle()
+
+    const read = collection.read("e".repeat(64))
+
+    await settle()
+    repository.publishSync(late)
+
+    expect(await read).toBeUndefined()
+
+    unsub()
+  })
+
+  it("emits once for a read that keys several events", async () => {
+    const repository = new MemoryRepository()
+    const collection = makeCollection(repository, event => event)
+    const sizes: number[] = []
+
+    repository.publishSync(makeEvent({id: "a".repeat(64), pubkey: "1".repeat(64)}))
+    repository.publishSync(makeEvent({id: "b".repeat(64), pubkey: "2".repeat(64)}))
+    repository.publishSync(makeEvent({id: "c".repeat(64), pubkey: "3".repeat(64)}))
+
+    const unsub = collection.subscribe(items => sizes.push(items.size))
+
+    await settle()
+
+    expect(sizes).toEqual([0, 3])
+
+    unsub()
   })
 })
 

@@ -120,6 +120,32 @@ describe("wrap unwrapping", () => {
     expect(wrapManager.hasWrap(wrap.id)).toBe(true)
   })
 
+  it("unwraps a stored wrap again when the repository has lost its rumor", async () => {
+    const secret = makeSecret()
+    const flaky = flakySigner(secret, 0)
+    const repository = new MemoryRepository()
+    const wrapManager = new WrapManager({repository})
+    const wrap = await makeWrap(getPubkey(secret))
+    const rumor = prep(makeEvent(NOTE, {content: "hi"}), getPubkey(secret))
+
+    wrapManager.add({recipient: getPubkey(secret), rumor, wrap})
+    await repository.removeEvent(rumor.id)
+    await repository.publish(wrap)
+
+    const app = new App({
+      user: await User.fromSigner(flaky.signer),
+      repository,
+      wrapManager,
+      policies: [appPolicyWraps],
+    })
+
+    await tick()
+
+    expect(flaky.decryptions()).toBe(2)
+
+    app.cleanup()
+  })
+
   it("retries a wrap whose unwrap failed after backing off", async () => {
     const secret = makeSecret()
     const flaky = flakySigner(secret, 1)

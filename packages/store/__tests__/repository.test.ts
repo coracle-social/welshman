@@ -43,7 +43,7 @@ const publishDays = async (store: Repository, days: number, perDay: number) => {
   return events
 }
 
-const backends: [string, () => Repository][] = [
+const backends: [string, () => Repository | Promise<Repository>][] = [
   ["memory", () => new MemoryRepository()],
   ["sqlite", () => makeSqliteRepository()],
 ]
@@ -65,11 +65,9 @@ describe.each(backends)("Repository (%s)", (_name, makeStore) => {
   const lastUpdate = () => plainUpdate(updates[updates.length - 1])
 
   beforeEach(async () => {
-    store = makeStore()
+    store = await makeStore()
     updates = []
     store.on("update", (update: RepositoryUpdate) => updates.push(update))
-
-    await store.ready
   })
 
   describe("basic operations", () => {
@@ -487,6 +485,14 @@ describe.each(backends)("Repository (%s)", (_name, makeStore) => {
       await store.publish(expired)
 
       expect(lastUpdate()).toEqual({added: [], removed: new Set([expired.id])})
+    })
+
+    it("should treat an expiration of 0 as long past", async () => {
+      const event = createEvent(1, {tags: [["expiration", "0"]]})
+
+      await store.publish(event)
+
+      expect(await query([{kinds: [1]}])).toEqual([])
     })
   })
 
@@ -920,6 +926,54 @@ describe.each(backends)("Repository (%s)", (_name, makeStore) => {
       await flush()
 
       expect(seen).toEqual([])
+    })
+
+    it("reads again after a clear, finding nothing", async () => {
+      const loads: TrustedEvent[][] = []
+
+      await store.publish(createEvent(1))
+
+      const unsubscribe = store.observe({
+        filters: [{kinds: [1]}],
+        onUpdate: noop,
+        onLoad: events => loads.push(plain(events)),
+      })
+
+      await flush()
+      await store.clear()
+      await flush()
+      unsubscribe()
+
+      expect(loads.map(events => events.length)).toEqual([1, 0])
+    })
+
+    it("doesn't let a read that a clear overtook bring back what it cleared", async () => {
+      const loads: TrustedEvent[][] = []
+
+      await store.publish(createEvent(1))
+
+      // Clear after the first read has found the event, but before it answers
+      const query = store.query
+
+      store.query = async (...args) => {
+        const result = await query(...args)
+
+        store.query = query
+        await store.clear()
+
+        return result
+      }
+
+      const unsubscribe = store.observe({
+        filters: [{kinds: [1]}],
+        onUpdate: noop,
+        onLoad: events => loads.push(plain(events)),
+      })
+
+      await flush()
+      unsubscribe()
+
+      expect(loads).toEqual([[]])
     })
 
     it("logs a read that fails when nothing receives the failure", async () => {

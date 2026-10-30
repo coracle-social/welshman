@@ -11,6 +11,7 @@ import {
   first,
   batch,
   indexBy,
+  omit,
 } from "@welshman/lib"
 import type {Maybe, MaybeAsync} from "@welshman/lib"
 import {getIdFilters, sortEventsAsc, sortEventsDesc, getIdOrAddress} from "@welshman/util"
@@ -32,10 +33,10 @@ export const projectAsync = <S, U>(
   read: ($: S) => U,
 ): AsyncProjection<U> => ({...projectFrom(src, read), load: async () => read(await src.load())})
 
-// The filters narrowed to `ids`, for checking which of them match
+// The filters narrowed to `ids` and unlimited, for checking which of them match
 const narrowFilters = (filters: Filter[], ids: string[]) =>
   filters.map(filter => ({
-    ...filter,
+    ...omit(["limit"], filter),
     ids: filter.ids ? filter.ids.filter(id => ids.includes(id)) : ids,
   }))
 
@@ -398,24 +399,38 @@ export const deriveEventsByIdForUrl = (
       })
     }
 
-    // An event the repository already held can be seen on this relay later, so look those up
-    const lookUp = async (ids: string[]) => {
-      const events = await repository.query(narrowFilters(filters, ids), {includeDeleted})
-      let dirty = false
+    // Look up stored events seen on the relay later, observing so a removal meanwhile stands
+    const lookUp = (ids: string[]) => {
+      const stopLookUp = repository.observe({
+        filters: narrowFilters(filters, ids),
+        includeDeleted,
+        onUpdate: noop,
+        onError: error => {
+          stopLookUp()
+          onLookUpError(error)
+        },
+        onLoad: events => {
+          let dirty = false
 
-      for (const event of events) {
-        if (!stopped && tracker.hasRelay(event.id, url) && !eventsById.has(event.id)) {
-          eventsById.set(event.id, event)
-          dirty = true
-        }
-      }
+          stopLookUp()
 
-      if (dirty) {
-        set(eventsById)
-      }
+          for (const event of events) {
+            if (!stopped && tracker.hasRelay(event.id, url) && !eventsById.has(event.id)) {
+              eventsById.set(event.id, event)
+              dirty = true
+            }
+          }
+
+          if (dirty) {
+            set(eventsById)
+          }
+        },
+      })
     }
 
-    const check = batch(100, (ids: string[]) => lookUp(ids).catch(onLookUpError))
+    const check = batch(100, (ids: string[]) => {
+      if (!stopped) lookUp(ids)
+    })
 
     const reset = () => {
       stop()
@@ -476,7 +491,7 @@ const asCollection = <T>(
 ): ItemCollection<T> => {
   const self = projection($, () => itemsByKey)
 
-  // While subscribed, wait out pending writes, then the query and parses if the key is missing
+  // While subscribed, wait out pending writes, then the query and the parses outstanding after it
   const read = (key: string) => {
     const writes = repository.pendingWrites()
 
@@ -489,9 +504,8 @@ const asCollection = <T>(
           await writes
 
           if (!itemsByKey.has(key)) {
-            while (pending.size > 0) {
-              await Promise.all(pending.values())
-            }
+            await pending.get(QUERY)
+            await Promise.all(pending.values())
           }
 
           return itemsByKey.get(key)
@@ -508,17 +522,14 @@ const asCollection = <T>(
 const onParseError = (error: unknown) =>
   console.warn("Failed to build an item from an event", error)
 
-/**
- * Build `event`'s item and pass it to `commit`, synchronously when the parse needs no IO.
- * An async parse waits in `pending`, and deleting its entry there cancels the commit.
- */
+// A sync parse's item, or undefined while an async one waits in `pending` to reach `later`
 const buildItem = <T>(
   event: TrustedEvent,
   eventToItem: EventToItem<T>,
   pending: Pending,
-  commit: (item: Maybe<T>) => boolean | void,
+  later: (item: Maybe<T>) => void,
 ) => {
-  let changed = false
+  let item: Maybe<T>
 
   try {
     const itemOrPromise = eventToItem(event)
@@ -527,8 +538,8 @@ const buildItem = <T>(
       const isPending = () => pending.get(event.id) === parse
 
       const parse: Promise<unknown> = itemOrPromise
-        .then(item => {
-          if (isPending()) commit(item)
+        .then(parsed => {
+          if (isPending()) later(parsed)
         })
         .catch(onParseError)
         .finally(() => {
@@ -537,17 +548,19 @@ const buildItem = <T>(
 
       pending.set(event.id, parse)
     } else {
-      changed = Boolean(commit(itemOrPromise))
+      item = itemOrPromise
     }
   } catch (error) {
     onParseError(error)
   }
 
-  return changed
+  return item
 }
 
 // The read a subscription starts is tracked with the parses, so `read` waits for both
 const QUERY = Symbol("query")
+
+const onCollectionError = (error: unknown) => console.error("Failed to read a collection", error)
 
 // Observe the repository, recording the read in `pending` until it answers or the observer stops
 const observePending = (
@@ -555,7 +568,7 @@ const observePending = (
   pending: Pending,
   options: ObserveOptions,
 ): Unsubscriber => {
-  const loaded = defer<void, unknown>()
+  const loaded = defer<void>()
 
   const done = () => {
     if (pending.get(QUERY) === loaded) pending.delete(QUERY)
@@ -570,9 +583,11 @@ const observePending = (
       done()
       loaded.resolve()
     },
+    // A failed read leaves the index as it was, which is what a waiting `read` answers from
     onError: error => {
+      onCollectionError(error)
       done()
-      loaded.reject(error)
+      loaded.resolve()
     },
   })
 
@@ -613,15 +628,23 @@ export const deriveItemsByKey = <T>({
         itemsByKey.set(key, item)
         ownerByKey.set(key, id)
         keyById.set(id, key)
-
-        set(itemsByKey)
       }
+
+      return Boolean(item)
     }
 
     const addEvent = (event: TrustedEvent) => {
+      let added = false
+
       if (!pending.has(event.id) && !keyById.has(event.id)) {
-        buildItem(event, eventToItem, pending, item => commit(event.id, item))
+        const item = buildItem(event, eventToItem, pending, parsed => {
+          if (commit(event.id, parsed)) set(itemsByKey)
+        })
+
+        added = commit(event.id, item)
       }
+
+      return added
     }
 
     const removeEvent = (id: string) => {
@@ -652,17 +675,17 @@ export const deriveItemsByKey = <T>({
           }
         }
 
-        if (dirty) set(itemsByKey)
-
         for (const event of events) {
-          addEvent(event)
+          dirty = addEvent(event) || dirty
         }
+
+        if (dirty) set(itemsByKey)
       },
       onUpdate: ({added, removed}) => {
         let dirty = false
 
         for (const event of added) {
-          addEvent(event)
+          dirty = addEvent(event) || dirty
         }
 
         for (const id of removed) {
@@ -716,9 +739,6 @@ export const deriveItemsByKeyByUrl = <T>({
   const itemsById = new Map<string, T>()
 
   const $ = readable(itemsByKey, set => {
-    // Held while a read's answer keys its events, so a rebuild emits once rather than per event
-    let holding = false
-
     const setKey = (key: string, id: string, url: string, item: T) => {
       itemsByKey.set(key, item)
       ownerByKey.set(key, id)
@@ -761,23 +781,26 @@ export const deriveItemsByKeyByUrl = <T>({
             keyed = true
           }
         }
-
-        // Emit only when some url keyed the item
-        if (keyed && !holding) set(itemsByKey)
       }
 
       return keyed
+    }
+
+    // Commit an item that arrives on its own, as a parse or a relay seen later
+    const commitAlone = (id: string, item: Maybe<T>) => {
+      if (commit(id, item)) set(itemsByKey)
     }
 
     const addEvent = (event: TrustedEvent) => {
       const parsed = itemsById.get(event.id)
       let keyed = false
 
-      // A rebuild clears the keys and keeps the items, so re-keying needs no parse
       if (parsed) {
         keyed = commit(event.id, parsed)
       } else if (!pending.has(event.id)) {
-        keyed = buildItem(event, eventToItem, pending, item => commit(event.id, item))
+        const item = buildItem(event, eventToItem, pending, later => commitAlone(event.id, later))
+
+        keyed = commit(event.id, item)
       }
 
       return keyed
@@ -822,63 +845,53 @@ export const deriveItemsByKeyByUrl = <T>({
       return dirty
     }
 
-    const observe = (cleared = false) =>
-      observePending(repository, pending, {
-        filters,
-        includeDeleted,
-        onLoad: events => {
-          const ids = new Set(events.map(event => event.id))
-          let dirty = cleared
+    const stop = observePending(repository, pending, {
+      filters,
+      includeDeleted,
+      onLoad: events => {
+        const ids = new Set(events.map(event => event.id))
+        let dirty = false
 
-          for (const id of Array.from(itemsById.keys())) {
-            if (!ids.has(id)) {
-              dirty = removeEvent(id) || dirty
-            }
-          }
-
-          holding = true
-
-          for (const event of events) {
-            dirty = addEvent(event) || dirty
-          }
-
-          holding = false
-
-          if (dirty) set(itemsByKey)
-        },
-        onUpdate: ({added, removed}) => {
-          let dirty = false
-
-          for (const event of added) {
-            addEvent(event)
-          }
-
-          for (const id of removed) {
+        for (const id of Array.from(itemsById.keys())) {
+          if (!ids.has(id)) {
             dirty = removeEvent(id) || dirty
           }
+        }
 
-          if (dirty) set(itemsByKey)
-        },
-      })
+        for (const event of events) {
+          dirty = addEvent(event) || dirty
+        }
 
-    let stop = observe()
+        if (dirty) set(itemsByKey)
+      },
+      onUpdate: ({added, removed}) => {
+        let dirty = false
 
-    // A rebuild keeps the parsed items, which the read's answer re-keys against the tracker
+        for (const event of added) {
+          dirty = addEvent(event) || dirty
+        }
+
+        for (const id of removed) {
+          dirty = removeEvent(id) || dirty
+        }
+
+        if (dirty) set(itemsByKey)
+      },
+    })
+
+    // Re-key every parsed item, since the tracker's relays or `getKey`'s answers have changed
     const rebuild = () => {
-      const cleared = clear()
+      let dirty = clear()
 
-      stop()
-      stop = observe(cleared)
+      for (const [id, item] of itemsById) {
+        dirty = commit(id, item) || dirty
+      }
+
+      if (dirty) set(itemsByKey)
     }
 
     const unsubscribers = [
-      on(tracker, "add", (id: string) => {
-        const item = itemsById.get(id)
-
-        if (item) {
-          commit(id, item)
-        }
-      }),
+      on(tracker, "add", (id: string) => commitAlone(id, itemsById.get(id))),
       on(tracker, "remove", (id: string, url: string) => {
         if (removeEventUrl(id, url)) {
           set(itemsByKey)
@@ -1028,17 +1041,22 @@ export const deriveIsDeleted = (repository: Repository, event: TrustedEvent): Pr
 
       set(repository.isDeleted(event))
 
-      return on(repository, "update", ({removed, added}: RepositoryUpdate) => {
-        if (removed.has(event.id)) {
-          set(true)
-        }
-
-        for (const event of added) {
-          if (getIdOrAddress(event) === idOrAddress) {
-            set(false)
+      const unsubscribers = [
+        on(repository, "update", ({removed, added}: RepositoryUpdate) => {
+          if (removed.has(event.id)) {
+            set(true)
           }
-        }
-      })
+
+          for (const event of added) {
+            if (getIdOrAddress(event) === idOrAddress) {
+              set(false)
+            }
+          }
+        }),
+        on(repository, "clear", () => set(repository.isDeleted(event))),
+      ]
+
+      return () => unsubscribers.forEach(call)
     }),
     () => repository.isDeleted(event),
   )

@@ -17,8 +17,6 @@ export type SqliteRepositoryOptions<M extends SqliteExtension = Record<never, ne
 
 const onWriteError = (error: unknown) => console.error("Failed to write to sqlite", error)
 
-const onStartError = (error: unknown) => console.error("Failed to start sqlite", error)
-
 const parseEvent = ({json, verified}: StoredEvent) => {
   const event: TrustedEvent = JSON.parse(json)
 
@@ -56,7 +54,17 @@ export class SqliteRepository<M extends SqliteExtension = Record<never, never>>
   // Provenance only for the events that have passed through this repository
   tracker = new Tracker()
   deletes = new DeleteIndex()
-  ready: Promise<void>
+
+  /** Open a repository once it holds the deletes that `isDeleted` answers from. */
+  static open = async <M extends SqliteExtension = Record<never, never>>(
+    options: SqliteRepositoryOptions<M>,
+  ) => {
+    const repository = new SqliteRepository(options)
+
+    await repository.start()
+
+    return repository
+  }
 
   // The engine's slice of the connection, which is all the repository itself calls
   private rpc: SqliteRpc
@@ -68,7 +76,7 @@ export class SqliteRepository<M extends SqliteExtension = Record<never, never>>
   private mirroring = false
   private unsubscribe: Unsubscriber
 
-  constructor(readonly options: SqliteRepositoryOptions<M>) {
+  private constructor(readonly options: SqliteRepositoryOptions<M>) {
     super()
 
     this.rpc = options.connection.call as SqliteRpc
@@ -89,10 +97,6 @@ export class SqliteRepository<M extends SqliteExtension = Record<never, never>>
     })
 
     this.unsubscribe = options.connection.subscribe(this.receiveChange)
-    this.ready = this.start()
-
-    // Whoever awaits `ready` hears why the database couldn't start, and nobody else has to
-    this.ready.catch(onStartError)
   }
 
   // Repository
@@ -131,9 +135,9 @@ export class SqliteRepository<M extends SqliteExtension = Record<never, never>>
   }
 
   pendingWrites = () => {
-    this.flush()
+    const writes = [...this.sending, ...this.writes.map(([, deferred]) => deferred)]
 
-    return this.sending.size > 0 ? Promise.allSettled(this.sending).then(noop) : undefined
+    return writes.length > 0 ? Promise.allSettled(writes).then(noop) : undefined
   }
 
   clear = async () => {
@@ -164,6 +168,8 @@ export class SqliteRepository<M extends SqliteExtension = Record<never, never>>
 
   /** Send the writes still waiting, then let go of the connection. */
   close = async () => {
+    this.flush()
+
     await this.pendingWrites()
 
     this.unsubscribe()
@@ -178,6 +184,9 @@ export class SqliteRepository<M extends SqliteExtension = Record<never, never>>
     this.apply(pruned, new Map())
 
     const deletes = await this.rpc("getDeletes")
+
+    // Changes that reached the index before this answer are in it already
+    this.deletes.clear()
 
     for (const [key, record] of deletes) {
       this.deletes.add(record, key)
