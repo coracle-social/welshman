@@ -22,7 +22,7 @@ import {
 } from "./message.js"
 import {getAdapter, AdapterContext, AdapterEvent} from "./adapter.js"
 import {SocketEvent, SocketStatus} from "./socket.js"
-import {Tracker} from "./tracker.js"
+import {Tracker} from "@welshman/store"
 import {catchUpFilter} from "./util.js"
 
 export const AUTO_CLOSE_TIMEOUT = 8_000

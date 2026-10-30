@@ -96,8 +96,6 @@ export default defineConfig({
             {text: "Publishing Events", link: "/net/publish"},
             {text: "Counting Events", link: "/net/count"},
             {text: "Negentropy", link: "/net/diff"},
-            {text: "Repository", link: "/net/repository"},
-            {text: "Tracker", link: "/net/tracker"},
             {text: "Wrap Manager", link: "/net/wrap-manager"},
           ],
         },
@@ -145,6 +143,8 @@ export default defineConfig({
             {text: "Getter", link: "/store/getter"},
             {text: "Projection", link: "/store/projection"},
             {text: "Repository", link: "/store/repository"},
+            {text: "Tracker", link: "/store/tracker"},
+            {text: "Derivations", link: "/store/derivations"},
           ],
         },
         {

@@ -1,6 +1,6 @@
-import {get, writable} from "svelte/store"
 import {describe, expect, it, vi} from "vitest"
-import {makeLoadItem, makeForceLoadItem, makeDeriveItem} from "../src/repository"
+import {get, writable} from "../src/svelte"
+import {makeLoadItem, makeForceLoadItem, makeDeriveItem} from "../src/derive"
 
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 

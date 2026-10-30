@@ -1,7 +1,7 @@
 import {ROOM_PINS} from "@welshman/util"
-import {RoomPins, RoomPinsReader, RoomUpdatePins} from "@welshman/domain"
 import {projectFrom} from "@welshman/store"
 import type {Projection} from "@welshman/store"
+import {RoomPins, RoomPinsReader, RoomUpdatePins} from "@welshman/domain"
 import {Domain} from "./domain.js"
 import {Network} from "./network.js"
 import {RelaySignedDerivedPlugin} from "./relays.js"

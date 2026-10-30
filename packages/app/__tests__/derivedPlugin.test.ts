@@ -27,7 +27,7 @@ class Lists extends DerivedPlugin<TrustedEvent> {
   }
 
   fetch = async (pubkey: string) => {
-    this.app.repository.publish(makeEvent(pubkey))
+    await this.app.repository.publish(makeEvent(pubkey))
   }
 }
 
@@ -49,7 +49,7 @@ class PartlyStuckLists extends DerivedPlugin<TrustedEvent> {
   }
 
   fetch = async (pubkey: string) => {
-    this.app.repository.publish(makeEvent(pubkey))
+    await this.app.repository.publish(makeEvent(pubkey))
   }
 }
 
@@ -87,7 +87,7 @@ describe("a derived plugin's loaders", () => {
 
     await plugin.forceLoad(pubkey)
 
-    plugin.app.repository.publish(makeEvent(stuck))
+    await plugin.app.repository.publish(makeEvent(stuck))
 
     await expect(plugin.forceLoad(pubkey)).resolves.toMatchObject({kind: MUTES})
   })

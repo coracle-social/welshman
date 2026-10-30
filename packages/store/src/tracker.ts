@@ -72,12 +72,17 @@ export class Tracker extends Emitter {
     }
   }
 
+  /** Record relays an event was seen on before, as read back from storage, without emitting. */
+  hydrate = (eventId: string, relays: Iterable<string>) => {
+    for (const relay of relays) {
+      addToMapKey(this.relaysById, eventId, relay)
+      addToMapKey(this.idsByRelay, relay, eventId)
+    }
+  }
+
   load = (relaysById: Tracker["relaysById"]) => {
     for (const [id, relays] of relaysById.entries()) {
-      for (const relay of relays) {
-        addToMapKey(this.relaysById, id, relay)
-        addToMapKey(this.idsByRelay, relay, id)
-      }
+      this.hydrate(id, relays)
     }
 
     this.emit("load")

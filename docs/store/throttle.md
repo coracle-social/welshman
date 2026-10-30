@@ -15,8 +15,7 @@ When `delay` is 0, `throttled` returns the original store. Otherwise subscribers
 ## Example
 
 ```typescript
-import {writable} from "svelte/store"
-import {throttled} from "@welshman/store"
+import {writable, throttled} from "@welshman/store"
 
 // Create a regular store that updates frequently
 const fastStore = writable(0)

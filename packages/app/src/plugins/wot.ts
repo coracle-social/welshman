@@ -1,10 +1,8 @@
-import {writable} from "svelte/store"
-import {on, inc, dec, throttle, addToMapKey} from "@welshman/lib"
+import {inc, dec, sub, lte, throttle, addToMapKey, mapPop} from "@welshman/lib"
 import type {Maybe} from "@welshman/lib"
-import {FOLLOWS, MUTES, hexTags, tagValues} from "@welshman/util"
+import {FOLLOWS, MUTES, getAddress, hexTags, tagValues} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
-import type {RepositoryUpdate} from "@welshman/net"
-import {deriveDeduplicated, projection} from "@welshman/store"
+import {writable, deriveDeduplicated, projection} from "@welshman/store"
 import type {Projection} from "@welshman/store"
 import type {IApp} from "../app.js"
 
@@ -67,41 +65,67 @@ export class Wot {
   private mutesByPubkey: Edges = new Map()
   private mutersByPubkey: Edges = new Map()
 
+  // The list each author's edges of each kind came from, by address, and back again by id
+  private lists = new Map<string, TrustedEvent>()
+  private listKeys = new Map<string, string>()
+
   // Bumped once per burst of changes; reads derive from it
   private updates = writable(0)
 
   constructor(readonly app: IApp) {
     const notify = throttle(300, () => this.updates.update(inc))
 
-    const unsubscribe = on(app.repository, "update", ({added, removed}: RepositoryUpdate) => {
-      let changed = false
+    const unsubscribe = app.repository.observe({
+      filters: [{kinds: [FOLLOWS, MUTES]}],
+      onUpdate: ({added, removed}) => {
+        let changed = false
 
-      // Removals first: replacing a list reports the old event as removed in the same
-      // update that adds its replacement, which then puts the new edges in place. What
-      // that leaves is a list that was deleted or expired, with nothing taking over.
-      for (const id of removed) {
-        const event = app.repository.getEvent(id)
-
-        if (event) {
-          changed = this.setList(event, undefined) || changed
+        // Removals first: replacing a list reports the old event as removed in the same
+        // update that adds its replacement, which then puts the new edges in place. What
+        // that leaves is a list that was deleted or expired, with nothing taking over.
+        for (const id of removed) {
+          changed = this.removeList(id) || changed
         }
-      }
 
-      for (const event of added) {
-        changed = this.setList(event, listPubkeys(event)) || changed
-      }
+        for (const event of added) {
+          changed = this.addList(event) || changed
+        }
 
-      if (changed) {
-        notify()
-      }
+        if (changed) {
+          notify()
+        }
+      },
     })
 
     app.onCleanup(unsubscribe)
+  }
 
-    // Catch up on the lists that were already there
-    for (const event of app.repository.query([{kinds: [FOLLOWS, MUTES]}])) {
-      this.setList(event, listPubkeys(event))
+  // Take a list's edges, unless what's in place came from a newer version of it
+  private addList = (event: TrustedEvent) => {
+    const key = getAddress(event)
+    const current = this.lists.get(key)
+    const isNewer = lte(current?.created_at, event.created_at)
+
+    if (isNewer && this.setList(event, listPubkeys(event))) {
+      if (current) {
+        this.listKeys.delete(current.id)
+      }
+
+      this.lists.set(key, event)
+      this.listKeys.set(event.id, key)
+
+      return true
     }
+
+    return false
+  }
+
+  // Drop the edges a list put in place, if they're still the ones from it
+  private removeList = (id: string) => {
+    const key = mapPop(id, this.listKeys)
+    const event = key && mapPop(key, this.lists)
+
+    return event ? this.setList(event, undefined) : false
   }
 
   // Point an author's list of this event's kind at `targets`, or at nothing when the
@@ -221,7 +245,7 @@ export class Wot {
         }
 
         for (const [target, muters] of this.mutersByPubkey) {
-          scores.set(target, (scores.get(target) ?? 0) - muters.size)
+          scores.set(target, sub(scores.get(target), muters.size))
         }
       }
 

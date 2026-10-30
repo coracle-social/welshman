@@ -1,10 +1,6 @@
-import {get, derived, Readable, Unsubscriber, Writable, Subscriber} from "svelte/store"
 import {memoize, identity, equals, throttle} from "@welshman/lib"
-
-// Define Stores and StoresValues types locally since they're not exported in Svelte 5
-type Stores = Readable<any> | [Readable<any>, ...Array<Readable<any>>] | Array<Readable<any>>
-type StoresValues<T> =
-  T extends Readable<infer U> ? U : {[K in keyof T]: T[K] extends Readable<infer U> ? U : never}
+import {get, derived} from "./svelte.js"
+import type {Readable, Unsubscriber, Writable, Subscriber, Stores, StoresValues} from "./svelte.js"
 
 // Smart getter that adjusts between svelte's get and aggressive subscription depending on how hot
 // the path is

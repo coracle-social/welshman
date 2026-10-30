@@ -1,6 +1,6 @@
 # Web of Trust
 
-`app.use(Wot)` maintains a graph of who follows and mutes whom, built from the public tags on follow (kind 3) and mute (kind 10000) lists as they land in the repository.
+`app.use(Wot)` maintains a graph of who follows and mutes whom, built from the public tags on follow (kind 3) and mute (kind 10000) lists in the repository. It reads the stored lists asynchronously when first used, then follows the repository's updates.
 
 A list arriving rewrites only its author's edges, and every read is a lookup. `.get()` is current as soon as an event lands. Subscribers are notified on a 300ms throttle, so a burst of lists wakes them once per interval.
 

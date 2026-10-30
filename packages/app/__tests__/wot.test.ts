@@ -38,14 +38,17 @@ const makeUser = () => User.fromSigner(Nip01Signer.ephemeral())
 const settle = () => new Promise(resolve => setTimeout(resolve, 500))
 
 describe("Wot", () => {
-  it("builds the graph from lists already in the repository", () => {
+  it("builds the graph from lists already in the repository", async () => {
     const app = new App()
 
-    app.repository.publish(makeList(pk(1), FOLLOWS, [3, 4]))
-    app.repository.publish(makeList(pk(2), FOLLOWS, [3]))
-    app.repository.publish(makeList(pk(2), MUTES, [4]))
+    await app.repository.publish(makeList(pk(1), FOLLOWS, [3, 4]))
+    await app.repository.publish(makeList(pk(2), FOLLOWS, [3]))
+    await app.repository.publish(makeList(pk(2), MUTES, [4]))
 
     const wot = app.use(Wot)
+
+    // The lists already stored arrive with the catch-up query
+    await Promise.resolve()
 
     expect(wot.follows(pk(1)).get()).toEqual([pk(3), pk(4)])
     expect(wot.mutes(pk(2)).get()).toEqual([pk(4)])
@@ -58,12 +61,12 @@ describe("Wot", () => {
     app.cleanup()
   })
 
-  it("takes in lists as they arrive", () => {
+  it("takes in lists as they arrive", async () => {
     const app = new App()
     const wot = app.use(Wot)
 
-    app.repository.publish(makeList(pk(1), FOLLOWS, [9]))
-    app.repository.publish(makeList(pk(2), MUTES, [9]))
+    await app.repository.publish(makeList(pk(1), FOLLOWS, [9]))
+    await app.repository.publish(makeList(pk(2), MUTES, [9]))
 
     expect(wot.followers(pk(9), WotScope.Global).get()).toEqual([pk(1)])
     expect(wot.muters(pk(9), WotScope.Global).get()).toEqual([pk(2)])
@@ -78,10 +81,10 @@ describe("Wot", () => {
     const wot = app.use(Wot)
 
     // Two pubkeys follow 9 and one mutes it, but the user only follows 1 and 3
-    app.repository.publish(makeList(pk(1), FOLLOWS, [9]))
-    app.repository.publish(makeList(pk(2), FOLLOWS, [9]))
-    app.repository.publish(makeList(pk(3), MUTES, [9]))
-    app.repository.publish(makeList(user.pubkey, FOLLOWS, [1, 3]))
+    await app.repository.publish(makeList(pk(1), FOLLOWS, [9]))
+    await app.repository.publish(makeList(pk(2), FOLLOWS, [9]))
+    await app.repository.publish(makeList(pk(3), MUTES, [9]))
+    await app.repository.publish(makeList(user.pubkey, FOLLOWS, [1, 3]))
 
     expect(wot.score(pk(9), WotScope.Global).get()).toBe(1)
     expect(wot.score(pk(9), WotScope.Follows).get()).toBe(0)
@@ -92,7 +95,7 @@ describe("Wot", () => {
 
     // The user's own list is part of the graph, so unfollowing 3 lands like anything
     // else and their mute stops counting
-    app.repository.publish(makeList(user.pubkey, FOLLOWS, [1], {created_at: 1}))
+    await app.repository.publish(makeList(user.pubkey, FOLLOWS, [1], {created_at: 1}))
 
     expect(wot.score(pk(9), WotScope.Follows).get()).toBe(1)
     expect(wot.muters(pk(9), WotScope.Follows).get()).toEqual([])
@@ -100,11 +103,11 @@ describe("Wot", () => {
     app.cleanup()
   })
 
-  it("stays global for a non-global read when there's no user", () => {
+  it("stays global for a non-global read when there's no user", async () => {
     const app = new App()
     const wot = app.use(Wot)
 
-    app.repository.publish(makeList(pk(1), FOLLOWS, [9]))
+    await app.repository.publish(makeList(pk(1), FOLLOWS, [9]))
 
     expect(wot.score(pk(9), WotScope.Follows).get()).toBe(1)
     expect(wot.followers(pk(9), WotScope.Follows).get()).toEqual([pk(1)])
@@ -112,17 +115,17 @@ describe("Wot", () => {
     app.cleanup()
   })
 
-  it("follows a list that's replaced", () => {
+  it("follows a list that's replaced", async () => {
     const app = new App()
     const wot = app.use(Wot)
 
-    app.repository.publish(makeList(pk(1), FOLLOWS, [8, 9]))
+    await app.repository.publish(makeList(pk(1), FOLLOWS, [8, 9]))
 
     expect(wot.follows(pk(1)).get()).toEqual([pk(8), pk(9)])
     expect(wot.followers(pk(8), WotScope.Global).get()).toEqual([pk(1)])
 
     // A newer follow list drops pubkey 8 and picks up 7
-    app.repository.publish(makeList(pk(1), FOLLOWS, [7, 9], {created_at: 1}))
+    await app.repository.publish(makeList(pk(1), FOLLOWS, [7, 9], {created_at: 1}))
 
     expect(wot.follows(pk(1)).get()).toEqual([pk(7), pk(9)])
     expect(wot.followers(pk(8), WotScope.Global).get()).toEqual([])
@@ -132,13 +135,13 @@ describe("Wot", () => {
     app.cleanup()
   })
 
-  it("reports the network as follows-of-follows", () => {
+  it("reports the network as follows-of-follows", async () => {
     const app = new App()
     const wot = app.use(Wot)
 
-    app.repository.publish(makeList(pk(1), FOLLOWS, [2, 3]))
-    app.repository.publish(makeList(pk(2), FOLLOWS, [3, 4]))
-    app.repository.publish(makeList(pk(3), FOLLOWS, [5]))
+    await app.repository.publish(makeList(pk(1), FOLLOWS, [2, 3]))
+    await app.repository.publish(makeList(pk(2), FOLLOWS, [3, 4]))
+    await app.repository.publish(makeList(pk(3), FOLLOWS, [5]))
 
     // 3 is a direct follow, so it's excluded; 4 and 5 are one step further out
     expect(wot.network(pk(1)).get().sort()).toEqual([pk(4), pk(5)].sort())
@@ -152,7 +155,7 @@ describe("Wot", () => {
     const wot = app.use(Wot)
     const authors = Array.from({length: AUTHORS}, (_, i) => i + 1)
 
-    app.repository.publish(makeList(user.pubkey, FOLLOWS, authors))
+    await app.repository.publish(makeList(user.pubkey, FOLLOWS, authors))
 
     const lists = authors.map(author =>
       makeList(
@@ -171,7 +174,7 @@ describe("Wot", () => {
     const start = Date.now()
 
     for (const list of lists) {
-      app.repository.publish(list)
+      await app.repository.publish(list)
 
       await Promise.resolve()
     }

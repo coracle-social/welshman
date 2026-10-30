@@ -1,8 +1,7 @@
 import {describe, it, vi, expect, beforeEach} from "vitest"
 import {choice, range} from "@welshman/lib"
 import {makeEvent, HashedEvent, SignedEvent, WRAP} from "@welshman/util"
-import {Repository} from "../src/repository"
-import {Tracker} from "../src/tracker"
+import {MemoryRepository} from "@welshman/store"
 import {WrapManager} from "../src/wrapManager"
 
 const randomHex = () =>
@@ -20,15 +19,15 @@ const createWrap = (): SignedEvent => ({
 })
 
 describe("WrapManager", () => {
-  let repository: Repository
+  let repository: MemoryRepository
   let wrapManager: WrapManager
 
   beforeEach(() => {
-    repository = new Repository()
-    wrapManager = new WrapManager({repository, tracker: new Tracker()})
+    repository = new MemoryRepository()
+    wrapManager = new WrapManager({repository})
   })
 
-  it("should keep a rumor while another wrap still carries it", () => {
+  it("should keep a rumor while another wrap still carries it", async () => {
     const rumor = createRumor()
     const wrap1 = createWrap()
     const wrap2 = createWrap()
@@ -37,12 +36,40 @@ describe("WrapManager", () => {
     wrapManager.add({recipient: randomHex(), rumor, wrap: wrap2})
     wrapManager.remove(wrap1.id)
 
-    expect(repository.getEvent(rumor.id)).toEqual(rumor)
-    expect(wrapManager.getRumor(wrap2.id)).toEqual(rumor)
+    expect(await repository.getEvent(rumor.id)).toEqual(rumor)
+    expect(await wrapManager.getRumor(wrap2.id)).toEqual(rumor)
+    expect(wrapManager.hasWrap(wrap1.id)).toBe(false)
+    expect(wrapManager.hasWrap(wrap2.id)).toBe(true)
 
     wrapManager.remove(wrap2.id)
 
-    expect(repository.getEvent(rumor.id)).toBeUndefined()
+    expect(await repository.getEvent(rumor.id)).toBeUndefined()
+  })
+
+  it("should log a rumor the store fails to remove", async () => {
+    const error = vi.spyOn(console, "error").mockImplementation(() => {})
+    const rumor = createRumor()
+    const wrap = createWrap()
+
+    repository.removeEvent = () => Promise.reject(new Error("closed"))
+    wrapManager.add({recipient: randomHex(), rumor, wrap})
+    wrapManager.remove(wrap.id)
+
+    await vi.waitFor(() => expect(error).toHaveBeenCalled())
+
+    error.mockRestore()
+  })
+
+  it("should give the rumor its wrap's provenance before the store reports it", () => {
+    const rumor = createRumor()
+    const wrap = createWrap()
+    const relays: string[][] = []
+
+    repository.tracker.track(wrap.id, "wss://a.example")
+    repository.on("update", () => relays.push(Array.from(repository.tracker.getRelays(rumor.id))))
+    wrapManager.add({recipient: randomHex(), rumor, wrap})
+
+    expect(relays).toEqual([["wss://a.example"]])
   })
 
   it("should emit clear once on clear and load once on load", () => {

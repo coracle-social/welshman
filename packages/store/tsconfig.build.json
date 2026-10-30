@@ -5,8 +5,7 @@
     "outDir": "./dist",
     "paths": {
       "@welshman/lib": ["../lib/src/index.js"],
-      "@welshman/util": ["../util/src/index.js"],
-      "@welshman/net": ["../net/src/index.js"]
+      "@welshman/util": ["../util/src/index.js"]
     }
   },
 

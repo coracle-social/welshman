@@ -15,7 +15,7 @@ export class Deletes {
     event: TrustedEvent,
     fn?: (writer: DeleteWriter) => void,
   ): Promise<Command> => {
-    const [url] = this.app.tracker.getRelays(event.id)
+    const [url] = this.app.repository.tracker.getRelays(event.id)
     const writer = this.app.use(Domain).writer(Delete).addEvent(event, url)
 
     fn?.(writer)

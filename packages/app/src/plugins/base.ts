@@ -1,11 +1,11 @@
 import Fuse from "fuse.js"
 import type {IFuseOptions, FuseResult} from "fuse.js"
-import {writable, derived} from "svelte/store"
-import type {Readable, Unsubscriber} from "svelte/store"
-import {sortBy} from "@welshman/lib"
+import {noop, sortBy} from "@welshman/lib"
 import type {Maybe} from "@welshman/lib"
 import type {Filter} from "@welshman/util"
 import {
+  writable,
+  derived,
   deriveArray,
   deriveItemsByKey,
   deriveItemsByKeyByUrl,
@@ -15,6 +15,8 @@ import {
   projection,
 } from "@welshman/store"
 import type {
+  Readable,
+  Unsubscriber,
   EventToItem,
   ItemCollection,
   ItemsByKey,
@@ -68,15 +70,7 @@ export const createSearch = <V, T>(options: T[], opts: SearchOptions<V, T>): Sea
   }
 }
 
-/**
- * Base class for a reactive, keyed collection of "local" (non-event) data —
- * things like relay stats or NIP-11 profiles that aren't backed by the
- * repository. The collection owns its own map.
- *
- * `index` (map) and `all` (values) are `Projection`s — subscribe via `.$`,
- * snapshot via `.get()`. Per-key access is `one(key)`, a plain on-demand store
- * (snapshot with svelte's `get(...)`, or read `get(key)` directly).
- */
+/** A keyed collection of data not backed by the repository, such as relay stats or NIP-11 info. */
 export class MapPlugin<T> {
   protected store = writable(new Map<string, T>())
   index: Projection<ItemsByKey<T>>
@@ -168,15 +162,7 @@ export abstract class LoadableMapPlugin<T> extends MapPlugin<T> {
   }
 }
 
-/**
- * Base class for a reactive, keyed collection of data derived from nostr events.
- * The repository is the single source of truth — the collection is a live view
- * over it, never a duplicated map. Subclasses supply the `index` and implement
- * `fetch` (how to load an item by key from the network).
- *
- * `index` (map) and `all` (values) are `Projection`s — subscribe via `.$`,
- * snapshot via `.get()`. Per-key access is `one(key)`, a plain on-demand store.
- */
+/** A keyed collection derived from events, whose index stays subscribed for the life of the app. */
 export abstract class CollectionPlugin<T> {
   all: Projection<T[]>
   one: (key?: string, ...args: any[]) => Readable<Maybe<T>>
@@ -191,6 +177,8 @@ export abstract class CollectionPlugin<T> {
     loadOptions?: MakeLoadItemOptions,
   ) {
     this.all = deriveArray(index)
+
+    app.onCleanup(index.subscribe(noop))
 
     const fetch = (key: string, ...args: any[]) => this.fetch(key, ...args)
 
@@ -239,14 +227,7 @@ export type RelayScopedDerivedPluginOptions<T> = {
   revalidateOn?: Readable<unknown>
 }
 
-/**
- * A `CollectionPlugin` for relay-dependent data: each item is keyed by
- * `getKey(item, url)` once per relay it was seen on (via the tracker), so the
- * same addressable coordinate on two relays stays two distinct entries. Use it
- * for collections that only make sense relative to a relay — NIP-29 rooms
- * (`${url}'${room}`), relay roles (`${url}|${d}`), per-relay replaceables
- * (`${url}`). Subclasses implement `fetch` (loading from the relevant relay).
- */
+/** A `CollectionPlugin` keying each item once per relay it was seen on, via `getKey(item, url)`. */
 export abstract class RelayScopedDerivedPlugin<T> extends CollectionPlugin<T> {
   constructor(app: IApp, options: RelayScopedDerivedPluginOptions<T>) {
     super(
@@ -256,7 +237,6 @@ export abstract class RelayScopedDerivedPlugin<T> extends CollectionPlugin<T> {
         eventToItem: options.eventToItem,
         getKey: options.getKey,
         revalidateOn: options.revalidateOn,
-        tracker: app.tracker,
         repository: app.repository,
       }),
       options.loadOptions,

@@ -19,12 +19,15 @@ export type AppSyncOpts = {
 export class Sync {
   constructor(readonly app: IApp) {}
 
-  query = (filters: Filter[]) =>
-    this.app.repository.query(filters, {shouldSort: filters.every(f => f.limit === undefined)})
+  query = async (filters: Filter[]) => {
+    const events = await this.app.repository.query(filters)
+
+    return events.filter(isSignedEvent)
+  }
 
   pull = async ({relays, filters}: AppSyncOpts) => {
     const net = this.app.use(Network)
-    const events = this.query(filters).filter(isSignedEvent)
+    const events = await this.query(filters)
 
     await Promise.all(
       relays.map(async relay => {
@@ -39,7 +42,7 @@ export class Sync {
 
   push = async ({relays, filters}: AppSyncOpts) => {
     const net = this.app.use(Network)
-    const events = this.query(filters).filter(isSignedEvent)
+    const events = await this.query(filters)
 
     await Promise.all(
       relays.map(async relay => {

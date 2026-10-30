@@ -1,4 +1,3 @@
-import type {Readable} from "svelte/store"
 import {
   noop,
   removeUndefined,
@@ -12,11 +11,11 @@ import {
 import type {Maybe} from "@welshman/lib"
 import {tagSpec, tagValue} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
+import {deriveDeduplicated, deriveDeduplicatedByValue, projection} from "@welshman/store"
+import type {Readable, Projection} from "@welshman/store"
 import {getZapSplits, Zapper, ZapReceipt} from "@welshman/domain"
 import type {Zap, ProfileReader} from "@welshman/domain"
-import {deriveDeduplicated, deriveDeduplicatedByValue, projection} from "@welshman/store"
 import {LoadableMapPlugin} from "./base.js"
-import type {Projection} from "@welshman/store"
 import {Domain} from "./domain.js"
 import {Profiles} from "./profiles.js"
 

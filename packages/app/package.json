@@ -32,8 +32,7 @@
     "@welshman/net": "workspace:*",
     "@welshman/signer": "workspace:*",
     "@welshman/store": "workspace:*",
-    "@welshman/util": "workspace:*",
-    "svelte": "^4.0.0 || ^5.0.0"
+    "@welshman/util": "workspace:*"
   },
   "devDependencies": {
     "rimraf": "~6.0.0",
@@ -46,7 +45,6 @@
     "@welshman/net": "workspace:*",
     "@welshman/signer": "workspace:*",
     "@welshman/store": "workspace:*",
-    "@welshman/util": "workspace:*",
-    "svelte": "5.55.9"
+    "@welshman/util": "workspace:*"
   }
 }

@@ -1,7 +1,6 @@
 import {Emitter, remove, omit, pushToMapKey} from "@welshman/lib"
 import {HashedEvent, SignedEvent} from "@welshman/util"
-import {Tracker} from "./tracker.js"
-import {Repository} from "./repository.js"
+import type {Repository} from "@welshman/store"
 
 export type WrapItem = Omit<HashedEvent, "content"> & {
   rumorId: string
@@ -12,8 +11,11 @@ export type WrapReference = string[]
 
 export type WrapManagerOptions = {
   repository: Repository
-  tracker: Tracker
 }
+
+const onStoreError = (error: unknown) => console.error("Failed to store a rumor", error)
+
+const onRemoveError = (error: unknown) => console.error("Failed to remove a rumor", error)
 
 export class WrapManager extends Emitter {
   _wrapIndex = new Map<string, WrapItem>()
@@ -30,7 +32,9 @@ export class WrapManager extends Emitter {
   getWraps = (rumorId: string) =>
     (this._rumorIndex.get(rumorId) || []).map(wrapId => this._wrapIndex.get(wrapId)!)
 
-  getRumor = (wrapId: string) => {
+  hasWrap = (wrapId: string) => this._wrapIndex.has(wrapId)
+
+  getRumor = async (wrapId: string) => {
     const wrapItem = this._wrapIndex.get(wrapId)
 
     if (wrapItem) {
@@ -66,11 +70,9 @@ export class WrapManager extends Emitter {
 
     this._add(wrapItem)
 
-    // Save to our repository
-    this.options.repository.publish(rumor)
-
-    // Mark the rumor as having come from the wrap's urls
-    this.options.tracker.copy(wrap.id, rumor.id)
+    // Mark the rumor as having come from the wrap's urls before the repository reports it
+    this.options.repository.tracker.copy(wrap.id, rumor.id)
+    this.options.repository.publish(rumor).catch(onStoreError)
 
     this.emit("add", wrapItem)
   }
@@ -85,7 +87,7 @@ export class WrapManager extends Emitter {
 
       // Another wrap may carry the same rumor
       if (!this._rumorIndex.has(wrapItem.rumorId)) {
-        this.options.repository.removeEvent(wrapItem.rumorId)
+        this.options.repository.removeEvent(wrapItem.rumorId).catch(onRemoveError)
       }
 
       this.emit("remove", wrapItem)

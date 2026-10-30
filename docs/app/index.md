@@ -6,7 +6,7 @@ An instance-based, composable client for building nostr applications. It powers 
 
 ## The `App` instance
 
-Everything in `@welshman/app` hangs off an `App` instance. An `App` owns an event `Repository`, a connection `Pool`, a `Tracker`, and a `WrapManager`, plus a `config` and an optional signed-in `User`. Two apps never share data, so several identities can run side by side, and `cleanup()` releases everything an app allocated.
+Everything in `@welshman/app` hangs off an `App` instance. An `App` owns a [repository](../store/repository) and its `Tracker`, a connection `Pool`, and a `WrapManager`, plus a `config` and an optional signed-in `User`. Two apps never share data, so several identities can run side by side, and `cleanup()` releases everything an app allocated.
 
 Features are **plugins**, constructed once per app and resolved through `app.use(...)`:
 
@@ -23,7 +23,7 @@ const relayLists = app.use(RelayLists)
 
 | Layer | What it is | Where |
 |---|---|---|
-| **`App`** | The app instance; owns repository/pool/tracker/wrapManager and the `use()` registry | [App](./app) |
+| **`App`** | The app instance; owns the repository, pool and wrap manager, and the `use()` registry | [App](./app) |
 | **`User` & sessions** | The signed-in identity and serializable login descriptors | [User & Sessions](./user) |
 | **Policies** | Side effects installed at construction (ingest, auth, stats, wraps) | [App](./app#policies) |
 | **Plugins** | Lazily-resolved feature modules built on a small set of base classes | [Plugin architecture](./plugins) |
@@ -53,7 +53,7 @@ const app = createApp({user})
 const profile = app.use(Profiles).one(user.pubkey)   // Readable<Maybe<ProfileReader>>
 profile.subscribe($profile => console.log($profile?.display()))
 
-// 4. Publish optimistically. The event is written to the local repository
+// 4. Publish optimistically. The event is written to the repository
 //    immediately, signed lazily, and progress is reported per relay.
 const scenario = await app.use(Router).resolve([userOutbox()])
 const publication = app.use(Publisher).publish({

@@ -63,8 +63,8 @@ describe("a list update through Domain", () => {
     const signer = Nip01Signer.ephemeral()
     const app = await makeApp(signer, [])
 
-    app.repository.publish(await relayList(signer))
-    app.repository.publish(await muteList(signer, ["old"]))
+    await app.repository.publish(await relayList(signer))
+    await app.repository.publish(await muteList(signer, ["old"]))
 
     await sleep(10)
 
@@ -80,7 +80,7 @@ describe("a list update through Domain", () => {
     const signer = Nip01Signer.ephemeral()
     const app = await makeApp(signer, [await relayList(signer), await muteList(signer, ["remote"])])
 
-    app.repository.publish(await relayList(signer))
+    await app.repository.publish(await relayList(signer))
 
     expect(app.use(MuteLists).get(await signer.getPubkey())).toBeUndefined()
 
@@ -95,7 +95,7 @@ describe("a list update through Domain", () => {
     const signer = Nip01Signer.ephemeral()
     const app: App = new App({})
 
-    app.repository.publish(await muteList(signer, ["old"]))
+    await app.repository.publish(await muteList(signer, ["old"]))
 
     await expect(app.use(MuteLists).mutePublicly(["p", "new"])).rejects.toThrow()
 

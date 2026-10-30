@@ -26,6 +26,9 @@ export const msatsTags = (keys: string | string[]) => tagSpec(keys, isMsats, toI
 
 export const topicTags = (keys: string | string[]) => tagSpec(keys, undefined, normalizeTopic)
 
+export const timestampTags = (keys: string | string[]) =>
+  tagSpec(keys, value => /^\d+$/.test(value), toInt)
+
 export const addressTags = (keys: string | string[]) =>
   tagSpec(keys, value => Address.isAddress(value))
 
@@ -79,3 +82,7 @@ export const tagValue = <T>(spec: TagSpec<T>, tags: string[][]): T | undefined =
 
   return tag ? tagValueExtractor(spec)(tag) : undefined
 }
+
+/** An event's NIP-40 `expiration` timestamp, or undefined if it has none that parses. */
+export const getExpiration = (event: {tags: string[][]}) =>
+  tagValue(timestampTags("expiration"), event.tags)

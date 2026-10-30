@@ -91,7 +91,7 @@ export class Wraps {
   enqueue = (wrap: TrustedEvent) => {
     // A wrap that failed is either waiting on a retry or has been given up on
     if (this.unwrapAttempts.has(wrap.id)) return
-    if (this.app.wrapManager.getRumor(wrap.id)) return
+    if (this.app.wrapManager.hasWrap(wrap.id)) return
 
     this.queue.push(wrap)
   }

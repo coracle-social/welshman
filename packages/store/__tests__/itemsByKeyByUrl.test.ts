@@ -1,12 +1,11 @@
-import {get, writable} from "svelte/store"
 import {describe, expect, it} from "vitest"
-import {Repository, Tracker} from "@welshman/net"
 import {ROOM_META, RELAY_MEMBERS} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
-import {deriveItemsByKeyByUrl} from "../src/repository"
+import {get, writable} from "../src/svelte"
+import {MemoryRepository} from "../src/repository/adapters/memory"
+import {deriveItemsByKeyByUrl} from "../src/derive"
 
-// eventToItem resolves on the microtask queue (addEvent awaits it), so give the
-// derivation a macrotask to settle before asserting.
+// The query and eventToItem resolve as microtasks, so a macrotask lets the derivation settle
 const tick = () => new Promise(resolve => setTimeout(resolve, 0))
 
 const makeEvent = (o: Partial<TrustedEvent> = {}): TrustedEvent =>
@@ -25,20 +24,19 @@ const dTag = (event: TrustedEvent) => event.tags.find(t => t[0] === "d")?.[1] ??
 
 describe("deriveItemsByKeyByUrl", () => {
   it("keys the same coordinate seen on two relays under two composite keys", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     // A single NIP-29 group-meta event that lives on two relays.
     const event = makeEvent({id: "a".repeat(64), tags: [["d", "group1"]]})
 
-    repository.publish(event)
+    repository.publishSync(event)
     tracker.track(event.id, "wss://a.example")
     tracker.track(event.id, "wss://b.example")
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => `${url}'${dTag(e)}`,
     })
@@ -56,8 +54,8 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("uses the relay url alone as the key for per-relay replaceables", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const membersA = makeEvent({id: "a".repeat(64), kind: RELAY_MEMBERS})
     const membersB = makeEvent({
@@ -66,15 +64,14 @@ describe("deriveItemsByKeyByUrl", () => {
       pubkey: "cc".repeat(32),
     })
 
-    repository.publish(membersA)
-    repository.publish(membersB)
+    repository.publishSync(membersA)
+    repository.publishSync(membersB)
     tracker.track(membersA.id, "wss://a.example")
     tracker.track(membersB.id, "wss://b.example")
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [RELAY_MEMBERS]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (_e, url) => url,
     })
@@ -92,19 +89,18 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("drops a key when its relay provenance is removed", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const event = makeEvent({id: "a".repeat(64), tags: [["d", "group1"]]})
 
-    repository.publish(event)
+    repository.publishSync(event)
     tracker.track(event.id, "wss://a.example")
     tracker.track(event.id, "wss://b.example")
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => `${url}'${dTag(e)}`,
     })
@@ -123,22 +119,21 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("excludes items whose getKey returns undefined", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const relaySelf = "self".padEnd(64, "0")
     const signed = makeEvent({id: "a".repeat(64), pubkey: relaySelf, tags: [["d", "g"]]})
     const forged = makeEvent({id: "b".repeat(64), pubkey: "ee".repeat(32), tags: [["d", "g"]]})
 
-    repository.publish(signed)
-    repository.publish(forged)
+    repository.publishSync(signed)
+    repository.publishSync(forged)
     tracker.track(signed.id, "wss://a.example")
     tracker.track(forged.id, "wss://a.example")
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       // Only key events authored by the relay's self pubkey (relay-signed).
       getKey: (e, url) => (e.pubkey === relaySelf ? `${url}'${dTag(e)}` : undefined),
@@ -156,15 +151,14 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("rebuilds when the tracker loads after the events (e.g. storage boot order)", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const event = makeEvent({id: "a".repeat(64), tags: [["d", "group1"]]})
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => `${url}'${dTag(e)}`,
     })
@@ -183,13 +177,13 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("re-evaluates keys when revalidateOn fires (e.g. relay self loads late)", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const relaySelf = "self".padEnd(64, "0")
     const event = makeEvent({id: "a".repeat(64), pubkey: relaySelf, tags: [["d", "g"]]})
 
-    repository.publish(event)
+    repository.publishSync(event)
     tracker.track(event.id, "wss://a.example")
 
     // Self pubkey unknown at first (event excluded), then loaded.
@@ -198,7 +192,6 @@ describe("deriveItemsByKeyByUrl", () => {
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => (get(selfByUrl)[url] === e.pubkey ? `${url}'${dTag(e)}` : undefined),
       revalidateOn: selfByUrl,
@@ -219,12 +212,12 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("keys an event once across a resubscribe", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const event = makeEvent({id: "a".repeat(64), tags: [["d", "group1"]]})
 
-    repository.publish(event)
+    repository.publishSync(event)
     tracker.track(event.id, "wss://a.example")
 
     let keyed = 0
@@ -232,7 +225,6 @@ describe("deriveItemsByKeyByUrl", () => {
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => {
         keyed++
@@ -253,19 +245,18 @@ describe("deriveItemsByKeyByUrl", () => {
     unsub()
   })
 
-  it("drops a key whose event left the repository while nothing was subscribed", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+  it("drops a key whose event left the store while nothing was subscribed", async () => {
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const event = makeEvent({id: "a".repeat(64), tags: [["d", "group1"]]})
 
-    repository.publish(event)
+    repository.publishSync(event)
     tracker.track(event.id, "wss://a.example")
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => `${url}'${dTag(e)}`,
     })
@@ -273,7 +264,7 @@ describe("deriveItemsByKeyByUrl", () => {
     store.subscribe(() => {})()
     await tick()
 
-    repository.removeEvent(event.id)
+    repository.removeEventSync(event.id)
 
     const unsub = store.subscribe(() => {})
     await tick()
@@ -284,20 +275,19 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("emits once for a subscribe that keys several events", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     for (const char of ["a", "b", "c"]) {
       const event = makeEvent({id: char.repeat(64), tags: [["d", char]]})
 
-      repository.publish(event)
+      repository.publishSync(event)
       tracker.track(event.id, "wss://a.example")
     }
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => `${url}'${dTag(e)}`,
     })
@@ -306,19 +296,19 @@ describe("deriveItemsByKeyByUrl", () => {
     const unsub = store.subscribe(map => sizes.push(map.size))
     await tick()
 
-    expect(sizes).toEqual([3])
+    // What it held before the store answered, then the catch-up as one emission
+    expect(sizes).toEqual([0, 3])
 
     unsub()
   })
 
   it("stays quiet for an event no url keys", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: async e => e,
       getKey: () => undefined,
     })
@@ -328,7 +318,7 @@ describe("deriveItemsByKeyByUrl", () => {
 
     const event = makeEvent({id: "a".repeat(64), tags: [["d", "g"]]})
 
-    repository.publish(event)
+    repository.publishSync(event)
     tracker.track(event.id, "wss://a.example")
     await tick()
 
@@ -338,14 +328,14 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("emits once for a rebuild that re-keys several events", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
     const provenance = new Map<string, Set<string>>()
 
     for (const char of ["a", "b", "c"]) {
       const event = makeEvent({id: char.repeat(64), tags: [["d", char]]})
 
-      repository.publish(event)
+      repository.publishSync(event)
       tracker.track(event.id, "wss://a.example")
       provenance.set(event.id, new Set(["wss://a.example"]))
     }
@@ -353,7 +343,6 @@ describe("deriveItemsByKeyByUrl", () => {
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => `${url}'${dTag(e)}`,
     })
@@ -373,13 +362,12 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("stays quiet for a rebuild that keys nothing", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => `${url}'${dTag(e)}`,
     })
@@ -396,13 +384,12 @@ describe("deriveItemsByKeyByUrl", () => {
   })
 
   it("stays quiet when the tracker clears an empty collection", async () => {
-    const repository = new Repository()
-    const tracker = new Tracker()
+    const repository = new MemoryRepository()
+    const {tracker} = repository
 
     const store = deriveItemsByKeyByUrl<TrustedEvent>({
       filters: [{kinds: [ROOM_META]}],
       repository,
-      tracker,
       eventToItem: e => e,
       getKey: (e, url) => `${url}'${dTag(e)}`,
     })

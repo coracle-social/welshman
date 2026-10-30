@@ -6,6 +6,7 @@
     "paths": {
       "@welshman/lib": ["../lib/src/index.js"],
       "@welshman/net": ["../net/src/index.js"],
+      "@welshman/store": ["../store/src/index.js"],
       "@welshman/signer": ["../signer/src/index.js"],
       "@welshman/util": ["../util/src/index.js"]
     }

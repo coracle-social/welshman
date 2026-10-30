@@ -1,10 +1,11 @@
-import {get} from "svelte/store"
 import {describe, it, expect, beforeEach, afterEach, vi} from "vitest"
 import {batch, noop, on, sleep} from "@welshman/lib"
 import {NOTE, isSignedEvent, prep} from "@welshman/util"
 import type {SignedEvent} from "@welshman/util"
-import {AdapterEvent, MockAdapter, mergeRepositoryUpdates, PublishStatus} from "@welshman/net"
-import type {ClientMessage, RepositoryUpdate} from "@welshman/net"
+import {MemoryRepository, get, mergeRepositoryUpdates} from "@welshman/store"
+import type {RepositoryUpdate} from "@welshman/store"
+import {AdapterEvent, MockAdapter, PublishStatus} from "@welshman/net"
+import type {ClientMessage} from "@welshman/net"
 import {Nip01Signer} from "@welshman/signer"
 import type {ISigner} from "@welshman/signer"
 import {App} from "../src/app.js"
@@ -13,6 +14,8 @@ import {Publication, PublicationGroup, Publisher} from "../src/plugins/publisher
 import type {Publishable} from "../src/plugins/publisher.js"
 
 const url = "wss://localhost:1/"
+
+const dump = (app: App) => (app.repository instanceof MemoryRepository ? app.repository.dump() : [])
 
 const makeApp = async (signer: ISigner = Nip01Signer.ephemeral()) =>
   new App({user: await User.fromSigner(signer)})
@@ -52,7 +55,7 @@ describe("publisher retries", () => {
 
     expect(retried.event.id).toBe(publication.event.id)
     expect(isSignedEvent(retried.event)).toBe(true)
-    expect(app.repository.dump().length).toBe(1)
+    expect(dump(app).length).toBe(1)
 
     app.cleanup()
   })
@@ -74,7 +77,7 @@ describe("publisher retries", () => {
 
     expect(rebuilt.event.id).toBe(publication.event.id)
     expect(isSignedEvent(rebuilt.event)).toBe(true)
-    expect(app.repository.dump().length).toBe(1)
+    expect(dump(app).length).toBe(1)
 
     app.cleanup()
   })
@@ -165,7 +168,7 @@ describe("publisher retries", () => {
 
     publisher.retry(publication).abort()
 
-    expect(app.repository.getEvent(publication.event.id)).toBeDefined()
+    expect(await app.repository.getEvent(publication.event.id)).toBeDefined()
 
     app.cleanup()
   })
@@ -224,7 +227,7 @@ describe("publisher optimistic publishes", () => {
     await tick()
 
     expect(removed).toEqual([])
-    expect(isSignedEvent(app.repository.getEvent(publication.event.id)!)).toBe(true)
+    expect(isSignedEvent((await app.repository.getEvent(publication.event.id))!)).toBe(true)
 
     app.cleanup()
   })
@@ -265,14 +268,14 @@ describe("publisher optimistic publishes", () => {
     const app = await makeApp(slowSigner(2000))
     const publication = app.use(Publisher).publish({event: note("hi"), relays: [url], pow: 4})
 
-    expect(app.repository.dump().length).toBe(1)
+    expect(dump(app).length).toBe(1)
 
     // Past the queue's handoff and pow's re-hash, but short of the signer returning.
     await sleep(400)
 
     publication.abort()
 
-    expect(app.repository.dump()).toEqual([])
+    expect(dump(app)).toEqual([])
 
     app.cleanup()
     restoreWorker()
@@ -331,7 +334,7 @@ describe("publisher stages", () => {
 
     expect(publication.state.stage).toBe("aborted")
     expect(calls.sign).toBe(0)
-    expect(app.repository.dump()).toEqual([])
+    expect(dump(app)).toEqual([])
 
     app.cleanup()
   })
@@ -382,7 +385,7 @@ describe("publisher stages", () => {
     publication.abort()
 
     expect(publication.state.stage).toBe("sent")
-    expect(app.repository.getEvent(publication.event.id)).toBeDefined()
+    expect(await app.repository.getEvent(publication.event.id)).toBeDefined()
 
     app.cleanup()
   })
@@ -466,7 +469,7 @@ describe("gift wraps of one rumor to several recipients", () => {
 
     expect(toAlice.getUrlsWithStatus(PublishStatus.Success)).toEqual([url])
     expect(toBob.getFailedUrls()).toEqual([url])
-    expect(app.tracker.hasRelay(toAlice.event.id, url)).toBe(true)
+    expect(app.repository.tracker.hasRelay(toAlice.event.id, url)).toBe(true)
 
     app.cleanup()
   })
@@ -477,11 +480,11 @@ describe("gift wraps of one rumor to several recipients", () => {
 
     toBob.abort()
 
-    expect(app.repository.getEvent(toAlice.event.id)).toBeDefined()
+    expect(await app.repository.getEvent(toAlice.event.id)).toBeDefined()
 
     await toAlice.settled()
 
-    expect(app.repository.getEvent(toAlice.event.id)).toBeDefined()
+    expect(await app.repository.getEvent(toAlice.event.id)).toBeDefined()
 
     app.cleanup()
   })

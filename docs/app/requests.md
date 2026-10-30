@@ -43,27 +43,26 @@ The filter is always constrained to `authors: [pubkey]`. Lazy loading in `Profil
 
 ## Negentropy sync
 
-`Sync` reconciles the local repository with relays one relay at a time. A relay whose NIP-11 document advertises negentropy (`app.use(Relays).hasNegentropy(url)`) gets NIP-77 set reconciliation through `@welshman/net`'s `pull` and `push`. Any other relay gets a plain request (pull) or one publish per event (push).
+`Sync` reconciles the repository with relays one relay at a time. A relay whose NIP-11 document advertises negentropy (`app.use(Relays).hasNegentropy(url)`) gets NIP-77 set reconciliation through `@welshman/net`'s `pull` and `push`. Any other relay gets a plain request (pull) or one publish per event (push).
 
 ```typescript
 type AppSyncOpts = {relays: string[]; filters: Filter[]}
 
 const sync = app.use(Sync)
 
-// Pull missing events from relays into the local repository
+// Pull missing events from relays into the repository
 await sync.pull({relays, filters: [{kinds: [3], authors: [pubkey]}]})
 
 // Push local events up to relays
 await sync.push({relays, filters: [{authors: [pubkey]}]})
 
-// Query the local repository (sorts unless any filter has a limit)
-const local = sync.query([{kinds: [1]}])
+// Query the repository's signed events
+const local = await sync.query([{kinds: [1]}])
 ```
 
 ## Querying the repository: `Events`
 
-`app.use(Network)` fetches events, and `app.use(Events)` reads the ones already in the repository. Every
-method binds this app's repository and tracker and returns a [`Projection`](../store/projection#projection-t).
+`app.use(Network)` fetches events, and `app.use(Events)` reads the ones already in the repository. Every method binds this app's repository and returns a [`Projection`](../store/projection#projection-t). Every view but `isDeleted` is an [`AsyncProjection`](../store/derivations#event-stores), whose `load()` reads the repository fresh.
 
 ```typescript
 import {Events} from "@welshman/app"
@@ -71,7 +70,7 @@ import {Events} from "@welshman/app"
 const events = app.use(Events)
 
 events.byId(filters).$          // Map<id, TrustedEvent>
-events.all(filters).$           // repository order
+events.all(filters).$           // store order
 events.asc(filters).$           // oldest first
 events.desc(filters).$          // newest first
 events.one(idOrAddress, hints)  // a single event, loaded on first read if missing

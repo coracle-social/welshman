@@ -168,10 +168,13 @@ export const isPlainReplaceable = (e: EventTemplate) => isPlainReplaceableKind(e
 export const isParameterizedReplaceable = (e: EventTemplate) =>
   isParameterizedReplaceableKind(e.kind)
 
-export const compareEventsAsc = (a: TrustedEvent, b: TrustedEvent) =>
+// Only the timestamp and id decide the order, so a row carrying just those sorts too
+type EventOrder = Pick<TrustedEvent, "created_at" | "id">
+
+export const compareEventsAsc = (a: EventOrder, b: EventOrder) =>
   a.created_at - b.created_at || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
 
-export const compareEventsDesc = (a: TrustedEvent, b: TrustedEvent) => compareEventsAsc(b, a)
+export const compareEventsDesc = (a: EventOrder, b: EventOrder) => compareEventsAsc(b, a)
 
 export const sortEventsAsc = (events: Iterable<TrustedEvent>) => [...events].sort(compareEventsAsc)
 

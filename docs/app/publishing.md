@@ -1,6 +1,6 @@
 # Publishing Events
 
-Publishing in `@welshman/app` is **optimistic**. The event goes into the local repository immediately, so the UI updates before any relay answers. It then passes through an optional soft-undo delay, NIP-59 gift-wrapping, NIP-13 proof-of-work, signing, and sending. Each call to `publish` returns a `Publication`, whose state names its current stage and, once it is sending, each relay's answer.
+Publishing in `@welshman/app` is **optimistic**. The event goes into the repository immediately, so the UI updates before any relay answers. It then passes through an optional soft-undo delay, NIP-59 gift-wrapping, NIP-13 proof-of-work, signing, and sending. Each call to `publish` returns a `Publication`, whose state names its current stage and, once it is sending, each relay's answer.
 
 The `Publisher` plugin, `app.use(Publisher)`, runs the pipeline.
 

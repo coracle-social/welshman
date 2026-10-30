@@ -55,7 +55,7 @@ const {filters, relays} = await ProfileKind.query().setAuthors([pubkey]).render(
 `@welshman/domain` lives between `@welshman/util` and `@welshman/app`.
 
 - It depends on `@welshman/util` for kind constants, tag selectors, `Address`, `stamp`, the routing DSL (`Resolver`, `outbox`, `inbox`, `relay`, …), and the `TrustedEvent`/`EventTemplate` types, and on `@welshman/signer` for the `ISigner` interface used for private list tags.
-- `@welshman/app` builds on it. The `Domain` plugin (`app.use(Domain)`) configures each kind with the app's resolver and current user's signer, and exposes `.reader(factory)`, `.writer(factory, reader?)`, `.query(factory)` and `.command(writer)`. The data plugins (`Profiles`, `FollowLists`, `MuteLists`, `RelayLists`, …) decode repository events into these readers, so the `Profile` that `app.use(Profiles).one(pk)` returns is a `ProfileReader`.
+- `@welshman/app` builds on it. The `Domain` plugin (`app.use(Domain)`) configures each kind with the app's resolver and current user's signer, and exposes `.reader(factory)`, `.writer(factory, reader?)`, `.query(factory)` and `.command(writer)`. The data plugins (`Profiles`, `FollowLists`, `MuteLists`, `RelayLists`, …) decode stored events into these readers, so the `Profile` that `app.use(Profiles).one(pk)` returns is a `ProfileReader`.
 
 ## Installation
 

@@ -1,8 +1,9 @@
-import type {Unsubscriber} from "svelte/store"
 import {call} from "@welshman/lib"
 import {isDVMKind, isEphemeralKind} from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
-import {Pool, Tracker, Repository, WrapManager} from "@welshman/net"
+import {MemoryRepository} from "@welshman/store"
+import type {Unsubscriber, Repository} from "@welshman/store"
+import {Pool, WrapManager} from "@welshman/net"
 import type {NetContext, AdapterFactory} from "@welshman/net"
 import type {User} from "./user.js"
 import type {AppPolicy} from "./policy.js"
@@ -19,6 +20,10 @@ export type AppOptions = {
   config?: AppConfig
   getAdapter?: AdapterFactory
   policies?: AppPolicy[]
+  // Where events live; defaults to one held in memory for the life of the app
+  repository?: Repository
+  // Pass one restored alongside a persistent repository, or every stored wrap is unwrapped again
+  wrapManager?: WrapManager
 }
 
 export type Plugin<T = unknown> = new (app: IApp) => T
@@ -30,24 +35,21 @@ export interface IApp {
   onCleanup: (unsubscriber: Unsubscriber) => void
   netContext: NetContext
   pool: Pool
-  tracker: Tracker
   repository: Repository
   wrapManager: WrapManager
-  ingestEvent: (event: TrustedEvent, url: string) => void
+  ingestEvent: (event: TrustedEvent, url: string) => Promise<void>
 }
 
-/**
- * The core of an application instance. Owns the primitives a single identity
- * needs (so data never bleeds across sessions) — a private repository, a socket
- * pool, a tracker, a wrap manager — and a `use` registry that resolves data
- * modules (including net/store helpers) on demand.
- */
+const onIngestError = (error: unknown) => console.error("Failed to store an event", error)
+
+const onClearError = (error: unknown) => console.error("Failed to clear the repository", error)
+
+/** One identity's repository, socket pool and wrap manager, with a `use` registry of plugins. */
 export class App implements IApp {
   user?: User
   config: AppConfig
   netContext: NetContext
   pool: Pool
-  tracker: Tracker
   repository: Repository
   wrapManager: WrapManager
 
@@ -58,16 +60,23 @@ export class App implements IApp {
     this.user = options.user
     this.config = options.config ?? {}
     this.pool = new Pool()
-    this.tracker = new Tracker()
-    this.repository = new Repository()
-    this.wrapManager = new WrapManager({
-      tracker: this.tracker,
-      repository: this.repository,
-    })
+    this.repository = options.repository ?? new MemoryRepository()
+    this.wrapManager = options.wrapManager ?? new WrapManager({repository: this.repository})
     this.netContext = {
       pool: this.pool,
       repository: this.repository,
       getAdapter: options.getAdapter,
+    }
+
+    // What the app made for itself goes with it; what was passed in belongs to the caller
+    if (!options.repository) {
+      this.onCleanup(() => {
+        this.repository.clear().catch(onClearError)
+      })
+    }
+
+    if (!options.wrapManager) {
+      this.onCleanup(() => this.wrapManager.clear())
     }
 
     for (const policy of options.policies ?? []) {
@@ -85,14 +94,11 @@ export class App implements IApp {
     return instance
   }
 
-  /**
-   * Records an event a relay sent in the tracker and repository, unless it is a DVM or ephemeral
-   * kind. An ingest policy calls it once it has decided the event is valid.
-   */
-  ingestEvent = (event: TrustedEvent, url: string) => {
+  /** Stores and tracks a relay's event unless it's a DVM or ephemeral kind, logging any failure. */
+  ingestEvent = async (event: TrustedEvent, url: string) => {
     if (!isDVMKind(event.kind) && !isEphemeralKind(event.kind)) {
-      this.tracker.track(event.id, url)
-      this.repository.publish(event)
+      this.repository.tracker.track(event.id, url)
+      await this.repository.publish(event).catch(onIngestError)
     }
   }
 
@@ -105,8 +111,5 @@ export class App implements IApp {
     this.unsubscribers.slice().reverse().forEach(call)
 
     this.pool.clear()
-    this.tracker.clear()
-    this.repository.clear()
-    this.wrapManager.clear()
   }
 }

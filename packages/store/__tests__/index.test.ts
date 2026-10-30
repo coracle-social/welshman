@@ -1,6 +1,5 @@
-import {get} from "svelte/store"
 import {afterEach, beforeEach, describe, expect, it, vi} from "vitest"
-import {getter, synced, localStorageProvider, throttled, withGetter} from "../src/index"
+import {get, getter, synced, localStorageProvider, throttled, withGetter} from "../src/index"
 
 // Mock localStorage
 const localStorageMock = (() => {

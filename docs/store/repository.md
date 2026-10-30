@@ -1,109 +1,149 @@
 # Repository
 
-Reactive Svelte stores for querying events from a Repository with automatic updates.
+A `Repository` holds an app's events. It applies NIP-09 deletes, NIP-40 expiration and replaceable-event semantics, answers nostr filters asynchronously, and emits a diff whenever its contents change. An [`App`](../app/app#iapp) owns one as `app.repository`, and the [derivations](./derivations) build live stores from it.
 
-## Event Stores
+Two implementations share these semantics. `MemoryRepository` keeps everything in memory. `SqliteRepository` keeps events in SQLite in a worker, so nothing is copied into memory at startup.
 
-Each of these is a [`Projection`](./projection#projection-t): subscribe to it or to its `.$`, and `get()` it for a snapshot. The getter runs the matching one-shot repository query rather than standing the derived store up, so a caller never pairs the two halves itself.
+## Repository
+
+**Properties:**
+- `tracker` - The [`Tracker`](./tracker) recording which relays each event was seen on
+- `ready` - Resolves once the repository can answer reads
+
+**Events:**
+- `"update"` - Emitted with a `RepositoryUpdate` whenever a write changes what a query returns
+- `"clear"` - Emitted by `clear()`
+
+**Methods:**
+- `query(filters, {includeDeleted, includeExpired, relay, signal})` - Resolves to the events matching any filter, newest first. `relay` keeps only events the tracker has seen on that relay, before any `limit` counts. Each filter's `limit` applies to that filter, and a `limit` of 0 returns nothing stored, as a relay would. A query whose `signal` aborts before the repository answers rejects with the signal's reason
+- `count(filters, options)` - Resolves to the number of distinct events `query` would return
+- `countTags(name, {signal})` - Resolves to a `Map` from each value of the single-letter tag `name` to how many events `query` would return that carry it
+- `getEvent(idOrAddress)` - Resolves to the event with that id, or the current version at an address (`kind:pubkey:d`)
+- `isDeleted(event)` - Whether a delete hides the event. It is synchronous because `request` calls it on every incoming event
+- `publish(event)` - Stores an event and resolves to whether a query would now return it. An event already held unchanged, whatever the order of its keys, or one older than the stored version at its address, changes nothing. One stored already deleted, expired or superseded resolves `false`. An event under a stored id with different content, such as an unsigned event gaining its signature, replaces the stored copy
+- `removeEvent(idOrAddress)` - Removes an event, restores the version it replaced, and withdraws any deletes it asserted
+- `pendingWrites()` - A promise that settles once every write made so far has been reported as an `"update"`, or `undefined` when none is outstanding. `MemoryRepository` reports each write as it is made, so it always returns `undefined`
+- `clear()` - Removes every event and every tracked relay
+- `observe({filters, onUpdate, onLoad, onError, includeDeleted, relay})` - Reads the stored events matching `filters`, then calls `onUpdate` with each change to them, and returns a function that stops it. `onLoad` receives everything the read found, reconciled with the changes reported while it was in flight; without it, the read reaches `onUpdate` as the events it adds. A failed read goes to `onError`, or is logged without it. The [derivations](./derivations) are built on it
+
+## Deletes and replaceables
+
+A kind 5 event deletes the ids and addresses in its `e` and `a` tags. The delete hides only events by its own author, and an address delete hides only versions older than the delete. Only a replaceable event has an address. A store records a delete whether or not it holds the target, so a target that arrives later is still hidden. Deleted events stay stored, and `query` skips them unless `includeDeleted` is set.
+
+A newer event at an address replaces the stored one, which the repository treats as deleted by its successor and reaches only by id. Removing the newer event restores the older one. Expired events stay stored and are skipped unless `includeExpired` is set.
+
+An `"update"` lists an event that arrives already deleted, expired or superseded in `removed`, along with anything it supersedes or deletes.
+
+## RepositoryUpdate
 
 ```typescript
-// Derive map of events by ID
-deriveEventsById(options: {
-  repository: Repository
-  filters: Filter[]
-  includeDeleted?: boolean
-}): Projection<Map<string, TrustedEvent>>
-
-// Convert events by ID to array
-deriveEvents(options: { repository: Repository, filters: Filter[], includeDeleted?: boolean }): Projection<TrustedEvent[]>
-
-// Sort events ascending by created_at
-deriveEventsAsc(eventsById: Projection<Map<string, TrustedEvent>>): Projection<TrustedEvent[]>
-
-// Sort events descending by created_at
-deriveEventsDesc(eventsById: Projection<Map<string, TrustedEvent>>): Projection<TrustedEvent[]>
-
-// Derive single event by ID or address
-makeDeriveEvent(options: { repository: Repository, includeDeleted?: boolean, onDerive?: (filters: Filter[], ...args: any[]) => void }): (idOrAddress: string, ...args: any[]) => Projection<TrustedEvent | undefined>
-
-// Track if event is deleted
-deriveIsDeleted(repository: Repository, event: TrustedEvent): Projection<boolean>
+type RepositoryUpdate = {
+  added: TrustedEvent[]
+  removed: Set<string>
+}
 ```
 
-## Indexed Collections
+`mergeRepositoryUpdates(updates)` folds several updates into one, where a later update wins for an id that appears in both lists.
+
+## MemoryRepository
+
+`MemoryRepository` indexes events by id, by address (replaceables only), by author, by kind, by day of `created_at`, and by each single-letter tag's first value. A filter with `ids`, `authors` or a single-letter tag narrows through the first of those indexes, in that order. Otherwise a filter with both a `limit` and an `until` is answered from the day index, walked from `until` back towards `since`, so the window bounds the work rather than the size of the repository. Any other filter narrows through `kinds`, then `since`/`until`, and scans every event when neither applies.
+
+Besides the async interface it has synchronous versions (`querySync`, `getEventSync`, `publishSync`, `removeEventSync`), `isExpired(event)`, `dump()` for every stored event, and `load(events)`, which adds a batch and emits a single `"update"`.
+
+## SqliteRepository
+
+`SqliteRepository` is a client for a `SqliteEngine` reached through a `SqliteConnection`, and `connectSqlite({name, createWorker})` opens one in a browser. The worker, `@welshman/store/sqlite-worker`, opens the database in OPFS through a sqlite-wasm SAH pool of its own, which needs no cross-origin isolation but holds the database exclusively. Tabs sharing a database therefore elect a leader with a web lock. The leader runs the worker, and the other tabs send their calls over a `BroadcastChannel`. Every answer comes back through the leader in the order the worker committed it, so each tab hears the changes the others commit in that order, and reports them as `"update"`s of its own. When the leader closes, the next tab opens the database and answers the calls left pending. A write the old leader committed but never answered runs again there and reports nothing new.
 
 ```typescript
-// Create indexed map of items from repository events
-deriveItemsByKey<T>(options: {
-  repository: Repository
-  filters: Filter[]
-  eventToItem: (event: TrustedEvent) => MaybeAsync<Maybe<T>>
-  getKey: (item: T) => string
-  includeDeleted?: boolean
-}): ItemCollection<T>
+import {SqliteRepository, connectSqlite} from "@welshman/store"
+import SqliteWorker from "@welshman/store/sqlite-worker?worker"
 
-// A Projection over the index, plus a read that waits out the parses it has outstanding.
-// An `eventToItem` that decrypts commits a microtask or a signer round trip after the
-// event was read, so `read(key)` is how a caller gets an item the collection has seen
-// the event for but not yet parsed. An indexed item comes back synchronously.
-type ItemCollection<T> = Projection<Map<string, T>> & {
-  read: (key: string) => MaybeAsync<Maybe<T>>
+const repository = new SqliteRepository({
+  connection: connectSqlite({name: `events-${pubkey}`, createWorker: () => new SqliteWorker()}),
+  batchDelay: 10,
+})
+
+// On logout or account switch: send what's waiting, then let the database go to another tab
+await repository.close()
+```
+
+The `?worker` import is Vite's; other bundlers construct the worker their own way.
+
+- **Write batching.** Writes collect for `batchDelay` milliseconds (10 by default) and commit as one transaction. A read sends any waiting writes first, so it sees them.
+- **Synchronous state.** Relays recorded on the tracker are written to the database. Every query result, and every write that reports an event, adds that event's stored relays to the tracker without emitting `"add"`, since nothing new was seen. Another tab's relay records reach the tracker as `"add"` and `"remove"`. `isDeleted` answers from a copy of the delete table that is loaded at `ready` and updated by each write, this tab's or another's.
+- **Retention.** The repository keeps one superseded version per address. Opening it drops expired events and relay records whose event is gone, and every open tab hears what that changed. An expired current version takes the version it kept back with it.
+- **Signatures.** An event read back is marked verified only if the copy stored had already been verified, as everything `appPolicyIngest` stores has.
+- **Memory.** The repository holds only what it's reading, but a derivation holds everything its filters match while it's subscribed, and `@welshman/app`'s collections stay subscribed for the life of the app.
+
+Beyond `Repository` it has `evict(filters)`, which drops every matching event outright, with nothing restored in its place (a current version takes the version it kept back with it), and `close()`, which sends the writes still waiting and then closes the connection.
+
+`SqliteEngine` runs over any synchronous `SqliteDatabase` (`exec`, `run`, `all`, and `define` for a SQL function). `wasmDatabase(db)` adapts a sqlite-wasm database, and `node:sqlite` fits the same interface in tests. A `search` filter matches content containing its first term, ignoring case in any script, as `matchFilter` does.
+
+### App tables
+
+An app keeps its own tables in the same database by serving its own worker. `serveSqlite(extend)`, from `@welshman/store/sqlite-serve`, runs the engine's migrations and then calls `extend(db, engine)`, which creates the app's schema and returns its methods. The worker serves those alongside the engine's, and an app method with an engine method's name is ignored. Methods run synchronously in the worker, and their arguments and results must survive a structured clone.
+
+```typescript
+// summaries.worker.ts
+import {serveSqlite} from "@welshman/store/sqlite-serve"
+import type {SqliteDatabase} from "@welshman/store"
+
+export const extend = (db: SqliteDatabase) => {
+  db.exec(`
+    CREATE TABLE IF NOT EXISTS summaries (event_id TEXT PRIMARY KEY, text TEXT NOT NULL);
+    CREATE TRIGGER IF NOT EXISTS summaries_events AFTER DELETE ON events
+      BEGIN DELETE FROM summaries WHERE event_id = old.id; END;
+  `)
+
+  return {
+    putSummary: (id: string, text: string) =>
+      db.run("INSERT OR REPLACE INTO summaries (event_id, text) VALUES (?, ?)", [id, text]),
+  }
 }
 
-// Convert itemsByKey map to array
-deriveItems<T>(itemsByKeyStore: Readable<Map<string, T>>): Readable<T[]>
-
-// Create function to derive single item by key
-makeDeriveItem<T>(
-  itemsByKeyStore: Readable<Map<string, T>>,
-  onDerive?: (key: string, ...args: any[]) => void
-): (key: string, ...args: any[]) => Readable<T | undefined>
-
-// Create cached loader with a staleness window in seconds and exponential backoff
-makeLoadItem<T>(
-  loadItem: (key: string, ...args: any[]) => Promise<unknown>,
-  getItem: (key: string, ...args: any[]) => MaybeAsync<T | undefined>,
-  options?: {getFetched?, setFetched?, getSource?, maxSize?, timeout?}
-): (key: string, ...args: any[]) => Promise<T | undefined>
-
-// Create loader that always fetches fresh data
-makeForceLoadItem<T>(
-  loadItem: (key: string, ...args: any[]) => Promise<unknown>,
-  getItem: (key: string, ...args: any[]) => MaybeAsync<T | undefined>
-): (key: string, ...args: any[]) => Promise<T | undefined>
+serveSqlite(extend)
 ```
+
+```typescript
+import {SqliteRepository, connectSqlite} from "@welshman/store"
+import SummariesWorker from "./summaries.worker?worker"
+import type {extend} from "./summaries.worker"
+
+const repository = new SqliteRepository({
+  connection: connectSqlite<ReturnType<typeof extend>>({name, createWorker: () => new SummariesWorker()}),
+})
+
+await repository.call("putSummary", event.id, "a note")
+```
+
+`repository.call(method, ...args)` sends any waiting writes first, so an app method sees every event published before it. The engine removes a stored event by deleting its row from `events`, so a trigger on that table keeps rows keyed by `events.id` in step. `extend` also receives the engine, whose `query` answers with only the events a repository query would return.
+
+## LOCAL_RELAY_URL
+
+`LOCAL_RELAY_URL` (`"local://welshman.relay/"`) names the repository as a relay. With a repository in the `context`, [`getAdapter`](../net/adapter) answers that url with a `LocalAdapter`, so `request`, `publish` and `count` read and write the repository through the same path as a remote relay. An open subscription receives matching events as the repository reports them.
 
 ## Example
 
 ```typescript
-import {parseJson} from "@welshman/lib"
-import {Repository} from "@welshman/net"
-import {deriveEvents, deriveItemsByKey, deriveItems} from "@welshman/store"
-import {PROFILE} from "@welshman/util"
-import type {TrustedEvent} from "@welshman/util"
+import {on} from "@welshman/lib"
+import {MemoryRepository} from "@welshman/store"
+import {LOCAL_RELAY_URL, request} from "@welshman/net"
 
-const repository = new Repository()
+const repository = new MemoryRepository()
 
-type Profile = {event: TrustedEvent; name?: string; about?: string}
-
-// Reactive store of text notes
-const notes = deriveEvents({ repository, filters: [{kinds: [1], limit: 100}] })
-
-// Reactive store of profiles indexed by pubkey
-const profilesByPubkey = deriveItemsByKey<Profile>({
-  repository,
-  filters: [{kinds: [PROFILE]}],
-  eventToItem: event => ({event, ...parseJson(event.content)}),
-  getKey: profile => profile.event.pubkey
-})
-const profiles = deriveItems(profilesByPubkey)
-
-// Subscribe to updates
-notes.subscribe($notes => {
-  console.log(`Found ${$notes.length} text notes`)
+on(repository, "update", ({added, removed}) => {
+  console.log(`${added.length} added, ${removed.size} removed`)
 })
 
-profiles.subscribe($profiles => {
-  console.log(`Found ${$profiles.length} profiles`)
+await repository.publish(event)
+
+const notes = await repository.query([{kinds: [1], authors: [pubkey], limit: 20}])
+
+request({
+  relays: [LOCAL_RELAY_URL],
+  filters: [{kinds: [1]}],
+  context: {repository},
+  onEvent: event => console.log("stored", event.id),
 })
 ```

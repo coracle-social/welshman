@@ -16,7 +16,7 @@ Asks one relay for a count. Resolves to the relay's answer, or `undefined` when 
 
 Support is read off the wire rather than from NIP-11. A relay that refuses with CLOSED, or stays silent for `COUNT_TIMEOUT` (3000 ms) while connected and authenticated, is remembered as unsupported for the session and not asked again. A CLOSED with an `auth-required:` or `rate-limited:` reason, a dropped connection, or an abort resolves to `undefined` without that verdict.
 
-`LOCAL_RELAY_URL` answers from the [repository](./repository).
+`LOCAL_RELAY_URL` answers from the [repository](../store/repository).
 
 ### count(options)
 

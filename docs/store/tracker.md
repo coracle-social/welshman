@@ -1,6 +1,6 @@
 # Tracker
 
-`Tracker` records which relays have sent or accepted each event, as a two-way map between event ids and relay urls. `request` uses one to detect events that arrive from more than one relay, and an [`App`](../app/app#iapp) owns one as `app.tracker`.
+`Tracker` records which relays have sent or accepted each event, as a two-way map between event ids and relay urls. `request` uses one to detect events that arrive from more than one relay. Every [repository](./repository) owns one as `repository.tracker`, which an [`App`](../app/app#iapp) reaches as `app.repository.tracker`.
 
 ## Tracker
 
@@ -21,15 +21,17 @@
 - `getRelays(eventId)` - The relays recorded for an event
 - `getIds(relay)` - The events recorded for a relay
 - `copy(eventId1, eventId2)` - Records every relay of the first event for the second, as `WrapManager` does from a gift wrap to its rumor
+- `hydrate(eventId, relays)` - Records relays an event was seen on before, as when a repository reads its provenance back from storage
 - `load(relaysById)` - Adds a `Map<string, Set<string>>` of pairs to those already recorded. Call `clear()` first to replace them
 - `clear()` - Removes every pair
 
-`load` emits only `"load"`, not an `"add"` per pair.
+`load` emits only `"load"`, not an `"add"` per pair, and `hydrate` emits nothing.
 
 ## Example
 
 ```typescript
-import {Tracker, load} from "@welshman/net"
+import {Tracker} from "@welshman/store"
+import {load} from "@welshman/net"
 
 const tracker = new Tracker()
 

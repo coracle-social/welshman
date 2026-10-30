@@ -14,7 +14,7 @@ export type FeedControllerOptions = FeedCompilerOptions & {
 }
 ```
 
-`tracker` records the relays each event was seen on. A tracker shared between controllers suppresses events it has already seen.
+`tracker` is a [`Tracker`](../store/tracker) from `@welshman/store`, recording the relays each event was seen on. A tracker shared between controllers suppresses events it has already seen.
 
 ## FeedController Class
 

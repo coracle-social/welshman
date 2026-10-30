@@ -3,14 +3,30 @@
   "version": "0.14.0-pre4",
   "author": "hodlbod",
   "license": "MIT",
-  "description": "A collection of utilities based on svelte/store for use with welshman",
+  "description": "Event storage and reactive stores for welshman",
   "publishConfig": {
     "access": "public"
   },
   "type": "module",
-  "sideEffects": false,
+  "sideEffects": [
+    "./dist/store/src/repository/adapters/sqlite/worker.js"
+  ],
   "main": "dist/store/src/index.js",
   "types": "dist/store/src/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/store/src/index.d.ts",
+      "default": "./dist/store/src/index.js"
+    },
+    "./sqlite-worker": {
+      "types": "./dist/store/src/repository/adapters/sqlite/worker.d.ts",
+      "default": "./dist/store/src/repository/adapters/sqlite/worker.js"
+    },
+    "./sqlite-serve": {
+      "types": "./dist/store/src/repository/adapters/sqlite/serve.d.ts",
+      "default": "./dist/store/src/repository/adapters/sqlite/serve.js"
+    }
+  },
   "files": [
     "dist"
   ],
@@ -21,17 +37,20 @@
     "prepublishOnly": "pnpm run build"
   },
   "peerDependencies": {
+    "@sqlite.org/sqlite-wasm": "^3.53.4-build1",
     "@welshman/lib": "workspace:*",
-    "@welshman/net": "workspace:*",
-    "@welshman/util": "workspace:*",
-    "svelte": "^4.0.0 || ^5.0.0"
+    "@welshman/util": "workspace:*"
+  },
+  "peerDependenciesMeta": {
+    "@sqlite.org/sqlite-wasm": {
+      "optional": true
+    }
   },
   "devDependencies": {
-    "rimraf": "~6.0.0",
-    "typescript": "~5.8.0",
+    "@sqlite.org/sqlite-wasm": "3.53.4-build1",
     "@welshman/lib": "workspace:*",
-    "@welshman/net": "workspace:*",
     "@welshman/util": "workspace:*",
-    "svelte": "5.55.9"
+    "rimraf": "~6.0.0",
+    "typescript": "~5.8.0"
   }
 }

@@ -26,12 +26,14 @@
   },
   "peerDependencies": {
     "@welshman/lib": "workspace:*",
+    "@welshman/store": "workspace:*",
     "@welshman/util": "workspace:*"
   },
   "devDependencies": {
     "rimraf": "~6.0.0",
     "typescript": "~5.8.0",
     "@welshman/lib": "workspace:*",
+    "@welshman/store": "workspace:*",
     "@welshman/util": "workspace:*"
   }
 }

@@ -3,7 +3,6 @@ import {
   Emitter,
   equals,
   flatten,
-  pick,
   pushToMapKey,
   pluck,
   inc,
@@ -13,8 +12,6 @@ import {
   range,
   remove,
   mapPop,
-  spec,
-  some,
 } from "@welshman/lib"
 import {
   DELETE,
@@ -22,22 +19,22 @@ import {
   matchFilter,
   isReplaceable,
   getAddress,
+  getExpiration,
   sortEventsDesc,
   Filter,
   TrustedEvent,
 } from "@welshman/util"
-
-export const LOCAL_RELAY_URL = "local://welshman.relay/"
+import {Tracker} from "../../tracker.js"
+import {DeleteIndex, mergeRepositoryUpdates, observeRepository} from "../core.js"
+import type {
+  Repository,
+  RepositoryUpdate,
+  ObserveOptions,
+  QueryOptions,
+  CountTagsOptions,
+} from "../core.js"
 
 const getDay = (ts: number) => Math.floor(ts / DAY)
-
-export type QueryOptions = {
-  includeDeleted: boolean
-  includeExpired: boolean
-  shouldSort: boolean
-  /** A constraint the filters can't express, applied before any limit counts the event. */
-  where?: (event: TrustedEvent) => boolean
-}
 
 // The candidates an index names for a filter, and what of the filter is left to check on them
 type AppliedFilter = {
@@ -45,39 +42,17 @@ type AppliedFilter = {
   ids: Set<string>
 }
 
-export type RepositoryUpdate = {
-  added: TrustedEvent[]
-  removed: Set<string>
-}
-
-export const mergeRepositoryUpdates = (updates: RepositoryUpdate[]): RepositoryUpdate => {
-  const addedById = new Map<string, TrustedEvent>()
-  const removed = new Set<string>()
-
-  for (const update of updates) {
-    for (const event of update.added) {
-      addedById.set(event.id, event)
-      removed.delete(event.id)
-    }
-
-    for (const id of update.removed) {
-      removed.add(id)
-      addedById.delete(id)
-    }
-  }
-
-  return {added: Array.from(addedById.values()), removed}
-}
-
-export class Repository extends Emitter {
+/** A `Repository` that keeps everything in memory, indexed for the filters nostr asks. */
+export class MemoryRepository extends Emitter implements Repository {
+  tracker = new Tracker()
+  ready = Promise.resolve()
   eventsById = new Map<string, TrustedEvent>()
   eventsByAddress = new Map<string, TrustedEvent>()
   eventsByTag = new Map<string, TrustedEvent[]>()
   eventsByDay = new Map<number, TrustedEvent[]>()
   eventsByAuthor = new Map<string, TrustedEvent[]>()
   eventsByKind = new Map<number, TrustedEvent[]>()
-  deletes = new Map<string, Pick<TrustedEvent, "id" | "created_at" | "pubkey">[]>()
-  deletedBy = new Map<string, string[]>()
+  deletes = new DeleteIndex()
   expired = new Map<string, number>()
   // The id each event replaced, by id because a held event can be swapped for its signed copy
   replaced = new Map<string, string>()
@@ -88,24 +63,10 @@ export class Repository extends Emitter {
     this.setMaxListeners(1000)
   }
 
-  // Dump/load/clear
+  // Dump/load
 
   dump = () => {
     return Array.from(this.eventsById.values())
-  }
-
-  clear = () => {
-    this.eventsById.clear()
-    this.eventsByAddress.clear()
-    this.eventsByTag.clear()
-    this.eventsByDay.clear()
-    this.eventsByAuthor.clear()
-    this.eventsByKind.clear()
-    this.deletes.clear()
-    this.deletedBy.clear()
-    this.expired.clear()
-    this.replaced.clear()
-    this.emit("clear")
   }
 
   load = (events: TrustedEvent[]) => {
@@ -122,22 +83,96 @@ export class Repository extends Emitter {
     this._emitUpdates(updates)
   }
 
-  // API
+  // Repository
 
-  getEvent = (idOrAddress: string) => {
+  query = async (filters: Filter[], options: QueryOptions = {}) => {
+    options.signal?.throwIfAborted()
+
+    return this.querySync(filters, options)
+  }
+
+  count = async (filters: Filter[], options: QueryOptions = {}) => {
+    const events = await this.query(filters, options)
+
+    return events.length
+  }
+
+  countTags = async (name: string, {signal}: CountTagsOptions = {}) => {
+    signal?.throwIfAborted()
+
+    const prefix = `${name}:`
+    const counts = new Map<string, number>()
+
+    for (const [key, events] of this.eventsByTag) {
+      if (key.startsWith(prefix)) {
+        const ids = new Set(events.filter(event => this._isIncluded(event, {})).map(e => e.id))
+
+        if (ids.size > 0) {
+          counts.set(key.slice(prefix.length), ids.size)
+        }
+      }
+    }
+
+    return counts
+  }
+
+  getEvent = async (idOrAddress: string) => this.getEventSync(idOrAddress)
+
+  isDeleted = (event: TrustedEvent) => this.deletes.isDeleted(event)
+
+  observe = (options: ObserveOptions) => observeRepository(this, options)
+
+  publish = async (event: TrustedEvent) => this.publishSync(event)
+
+  removeEvent = async (idOrAddress: string) => this.removeEventSync(idOrAddress)
+
+  // Every write is reported as it's made
+  pendingWrites = () => undefined
+
+  clear = async () => {
+    this.eventsById.clear()
+    this.eventsByAddress.clear()
+    this.eventsByTag.clear()
+    this.eventsByDay.clear()
+    this.eventsByAuthor.clear()
+    this.eventsByKind.clear()
+    this.deletes.clear()
+    this.expired.clear()
+    this.replaced.clear()
+    this.tracker.clear()
+    this.emit("clear")
+  }
+
+  // Synchronous versions, for when the caller knows it holds a MemoryRepository
+
+  getEventSync = (idOrAddress: string) => {
     return idOrAddress.includes(":")
       ? this.eventsByAddress.get(idOrAddress)
       : this.eventsById.get(idOrAddress)
   }
 
-  hasEvent = (event: TrustedEvent) => {
-    const duplicate = this.eventsById.get(event.id) || this.eventsByAddress.get(getAddress(event))
+  querySync = (
+    filters: Filter[],
+    {includeDeleted = false, includeExpired = false, relay}: QueryOptions = {},
+  ) => {
+    const options = {includeDeleted, includeExpired, relay}
+    const result = filters.map(filter => this._queryOne(filter, options))
 
-    return Boolean(duplicate && duplicate.created_at >= event.created_at)
+    return sortEventsDesc(uniq(flatten(result)))
   }
 
-  removeEvent = (idOrAddress: string) => {
-    const event = this.getEvent(idOrAddress)
+  publishSync = (event: TrustedEvent) => {
+    const update = this._publish(event)
+
+    if (update) {
+      this._emitUpdates([update])
+    }
+
+    return Boolean(update) && this._isVisible(event)
+  }
+
+  removeEventSync = (idOrAddress: string) => {
+    const event = this.getEventSync(idOrAddress)
 
     if (event) {
       this.eventsById.delete(event.id)
@@ -171,49 +206,6 @@ export class Repository extends Emitter {
     }
   }
 
-  query = (
-    filters: Filter[],
-    {
-      includeDeleted = false,
-      includeExpired = false,
-      shouldSort = true,
-      where,
-    }: Partial<QueryOptions> = {},
-  ) => {
-    const options = {includeDeleted, includeExpired, shouldSort, where}
-    const result = filters.map(filter => this._queryOne(filter, options))
-
-    // Only re-sort if we had multiple filters, or if our single filter wasn't sorted
-    const shouldSortAll = shouldSort && (filters.length > 1 || !filters[0]?.limit)
-
-    return this._sortEvents(shouldSortAll, uniq(flatten(result)))
-  }
-
-  publish = (event: TrustedEvent, {shouldNotify = true} = {}): boolean => {
-    const update = this._publish(event)
-
-    if (update && shouldNotify) {
-      this._emitUpdates([update])
-    }
-
-    return Boolean(update)
-  }
-
-  // No created_at comparison: an id names one immutable event, so there is no newer version for it
-  // to protect, and comparing would strand anything taken back in the same second it was made.
-  isDeletedById = (event: TrustedEvent) =>
-    some(spec({pubkey: event.pubkey}), this.deletes.get(event.id) || [])
-
-  // Unlike an id, an address can be republished after a delete was issued, and that newer version
-  // is not the one the delete asked about.
-  isDeletedByAddress = (event: TrustedEvent) =>
-    some(
-      ({pubkey, created_at}) => pubkey === event.pubkey && created_at > event.created_at,
-      this.deletes.get(getAddress(event)) || [],
-    )
-
-  isDeleted = (event: TrustedEvent) => this.isDeletedById(event) || this.isDeletedByAddress(event)
-
   isExpired = (event: TrustedEvent) => {
     const ts = this.expired.get(event.id)
 
@@ -221,9 +213,6 @@ export class Repository extends Emitter {
   }
 
   // Utilities
-
-  _sortEvents = (shouldSort: boolean, events: TrustedEvent[]) =>
-    shouldSort ? sortEventsDesc(events) : events
 
   // A selective index (ids, authors, tags) wins, then the day walk for a page with a ceiling
   _queryOne = (filter: Filter, options: QueryOptions) => {
@@ -235,7 +224,7 @@ export class Repository extends Emitter {
     } else {
       const applied = selective ?? this._applyBroadFilter(filter)
       const events = applied ? this._getEvents(applied.ids) : this.dump()
-      const sorted = this._sortEvents(options.shouldSort || Boolean(filter.limit), events)
+      const sorted = filter.limit ? sortEventsDesc(events) : events
 
       found = this._collect(sorted, applied?.filter ?? filter, options)
     }
@@ -253,28 +242,30 @@ export class Repository extends Emitter {
     }
   }
 
-  // Matching candidates in order, reading no further than the match that reaches the limit
+  // Matching candidates in order, up to the limit. As on a relay, a limit of 0 returns nothing.
   _collect = (candidates: Iterable<TrustedEvent>, filter: Filter, options: QueryOptions) => {
-    const limit = filter.limit || Infinity
+    const limit = filter.limit ?? Infinity
     const found: TrustedEvent[] = []
 
-    for (const event of candidates) {
-      if (this._isIncluded(event, options) && matchFilter(filter, event)) {
-        found.push(event)
-      }
+    if (limit > 0) {
+      for (const event of candidates) {
+        if (this._isIncluded(event, options) && matchFilter(filter, event)) {
+          found.push(event)
+        }
 
-      if (found.length >= limit) {
-        break
+        if (found.length >= limit) {
+          break
+        }
       }
     }
 
     return found
   }
 
-  _isIncluded = (event: TrustedEvent, {includeDeleted, includeExpired, where}: QueryOptions) =>
+  _isIncluded = (event: TrustedEvent, {includeDeleted, includeExpired, relay}: QueryOptions) =>
     (includeDeleted || !this.isDeleted(event)) &&
     (includeExpired || !this.isExpired(event)) &&
-    (!where || where(event))
+    (!relay || this.tracker.hasRelay(event.id, relay))
 
   _getEvents = (ids: Iterable<string>) => {
     const events: TrustedEvent[] = []
@@ -405,7 +396,7 @@ export class Repository extends Emitter {
       }
 
       // If our event is newer than what it's replacing, delete the old version
-      this._delete(event, duplicate.id)
+      this.deletes.add(event, duplicate.id)
 
       // Notify listeners that it's been removed
       removed.add(duplicate.id)
@@ -435,24 +426,21 @@ export class Repository extends Emitter {
         // If this is a delete event, the tag value is an id or address. Track when it was
         // deleted so that replaceables can be restored.
         if (event.kind === DELETE && ["a", "e"].includes(tag[0]) && tag[1]) {
-          this._delete(event, tag[1])
+          this.deletes.add(event, tag[1])
 
-          const deletedEvent = this.getEvent(tag[1])
+          const deletedEvent = this.getEventSync(tag[1])
 
           if (deletedEvent && this.isDeleted(deletedEvent)) {
             removed.add(deletedEvent.id)
           }
         }
       }
+    }
 
-      // Keep track of whether this event is expired
-      if (tag[0] === "expiration") {
-        const expiration = parseInt(tag[1] || "")
+    const expiration = getExpiration(event)
 
-        if (!isNaN(expiration)) {
-          this.expired.set(event.id, expiration)
-        }
-      }
+    if (expiration !== undefined) {
+      this.expired.set(event.id, expiration)
     }
 
     return {added: [event], removed}
@@ -521,34 +509,22 @@ export class Repository extends Emitter {
       }
     })
 
-  // Record that `event` deletes `key` (an id or address), keeping the reverse index that
-  // lets the assertion be withdrawn if `event` is later removed
-  _delete = (event: TrustedEvent, key: string) => {
-    pushToMapKey(this.deletes, key, pick(["id", "pubkey", "created_at"], event))
-    pushToMapKey(this.deletedBy, event.id, key)
-  }
-
   // Withdraw every delete asserted by `id`, returning the events that became visible again
   _undelete = (id: string) => {
-    const added: TrustedEvent[] = []
+    // A delete can name the same event twice
+    const hidden = new Set<TrustedEvent>()
 
-    for (const key of mapPop(id, this.deletedBy) || []) {
-      const target = this.getEvent(key)
-      const wasVisible = Boolean(target && this._isVisible(target))
-      const records = (this.deletes.get(key) || []).filter(record => record.id !== id)
+    for (const key of this.deletes.deletedBy.get(id) || []) {
+      const target = this.getEventSync(key)
 
-      if (records.length > 0) {
-        this.deletes.set(key, records)
-      } else {
-        this.deletes.delete(key)
-      }
-
-      if (target && !wasVisible && this._isVisible(target)) {
-        added.push(target)
+      if (target && !this._isVisible(target)) {
+        hidden.add(target)
       }
     }
 
-    return added
+    this.deletes.withdraw(id)
+
+    return Array.from(hidden).filter(this._isVisible)
   }
 
   // An event is visible if it's still indexed, still the current version, and not hidden

@@ -27,6 +27,7 @@
     "@welshman/lib": "workspace:*",
     "@welshman/net": "workspace:*",
     "@welshman/signer": "workspace:*",
+    "@welshman/store": "workspace:*",
     "@welshman/util": "workspace:*"
   },
   "devDependencies": {
@@ -35,6 +36,7 @@
     "@welshman/lib": "workspace:*",
     "@welshman/net": "workspace:*",
     "@welshman/signer": "workspace:*",
+    "@welshman/store": "workspace:*",
     "@welshman/util": "workspace:*"
   }
 }

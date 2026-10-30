@@ -1,11 +1,14 @@
 import {describe, it, expect, vi, beforeEach, afterEach} from "vitest"
 import {sleep} from "@welshman/lib"
-import {NOTE, makeSecret, getPubkey} from "@welshman/util"
+import {NOTE, makeSecret, getPubkey, makeEvent, prep} from "@welshman/util"
 import type {SignedEvent} from "@welshman/util"
+import {MemoryRepository} from "@welshman/store"
+import {WrapManager} from "@welshman/net"
 import {Nip01Signer, Nip59, SignerQueue, SIGNER_TIMEOUT} from "@welshman/signer"
 import type {ISigner, SignerOptions} from "@welshman/signer"
 import {App} from "../src/app.js"
 import {User} from "../src/user.js"
+import {appPolicyWraps} from "../src/policy.js"
 import {Wraps, MAX_UNWRAP_ATTEMPTS, UNWRAP_RETRY_DELAY} from "../src/plugins/wraps.js"
 
 // A signer whose first `failures` decryptions throw, the way a busy or disconnected remote
@@ -90,6 +93,33 @@ describe("wrap unwrapping", () => {
     vi.useRealTimers()
   })
 
+  it("leaves the stored wraps a wrap manager it was handed has already unwrapped", async () => {
+    const secret = makeSecret()
+    const flaky = flakySigner(secret, 0)
+    const repository = new MemoryRepository()
+    const wrapManager = new WrapManager({repository})
+    const wrap = await makeWrap(getPubkey(secret))
+    const rumor = prep(makeEvent(NOTE, {content: "hi"}), getPubkey(secret))
+
+    wrapManager.add({recipient: getPubkey(secret), rumor, wrap})
+    await repository.publish(wrap)
+
+    const app = new App({
+      user: await User.fromSigner(flaky.signer),
+      repository,
+      wrapManager,
+      policies: [appPolicyWraps],
+    })
+
+    await tick()
+
+    expect(flaky.decryptions()).toBe(0)
+
+    app.cleanup()
+
+    expect(wrapManager.hasWrap(wrap.id)).toBe(true)
+  })
+
   it("retries a wrap whose unwrap failed after backing off", async () => {
     const secret = makeSecret()
     const flaky = flakySigner(secret, 1)
@@ -100,12 +130,12 @@ describe("wrap unwrapping", () => {
 
     await tick()
 
-    expect(app.wrapManager.getRumor(wrap.id)).toBeUndefined()
+    expect(await app.wrapManager.getRumor(wrap.id)).toBeUndefined()
     expect(flaky.decryptions()).toBe(1)
 
     await tick(UNWRAP_RETRY_DELAY)
 
-    expect(app.wrapManager.getRumor(wrap.id)?.content).toBe("hi")
+    expect((await app.wrapManager.getRumor(wrap.id))?.content).toBe("hi")
     expect(flaky.decryptions()).toBe(3)
 
     app.cleanup()
@@ -122,7 +152,7 @@ describe("wrap unwrapping", () => {
 
     await tick(UNWRAP_RETRY_DELAY * 2 ** MAX_UNWRAP_ATTEMPTS)
 
-    expect(app.wrapManager.getRumor(wrap.id)).toBeUndefined()
+    expect(await app.wrapManager.getRumor(wrap.id)).toBeUndefined()
     expect(flaky.decryptions()).toBe(MAX_UNWRAP_ATTEMPTS)
 
     wraps.enqueue(wrap)
@@ -167,12 +197,12 @@ describe("wrap unwrapping", () => {
 
     await tick(SIGNER_TIMEOUT + 500)
 
-    expect(app.wrapManager.getRumor(stuck.id)).toBeUndefined()
-    expect(app.wrapManager.getRumor(next.id)?.content).toBe("hi")
+    expect(await app.wrapManager.getRumor(stuck.id)).toBeUndefined()
+    expect((await app.wrapManager.getRumor(next.id))?.content).toBe("hi")
 
     await tick(UNWRAP_RETRY_DELAY)
 
-    expect(app.wrapManager.getRumor(stuck.id)?.content).toBe("hi")
+    expect((await app.wrapManager.getRumor(stuck.id))?.content).toBe("hi")
 
     app.cleanup()
   })
@@ -196,7 +226,7 @@ describe("wrap unwrapping", () => {
     await tick(6 * 20_000 + 1000)
 
     for (const wrap of queued) {
-      expect(app.wrapManager.getRumor(wrap.id)?.content).toBe("hi")
+      expect((await app.wrapManager.getRumor(wrap.id))?.content).toBe("hi")
     }
 
     expect(slow.decryptions()).toBe(6)
@@ -214,7 +244,7 @@ describe("wrap unwrapping", () => {
 
     await tick()
 
-    expect(app.wrapManager.getRumor(wrap.id)?.content).toBe("hi")
+    expect((await app.wrapManager.getRumor(wrap.id))?.content).toBe("hi")
     expect(slow.priorities()).toEqual([-1, -1])
 
     app.cleanup()

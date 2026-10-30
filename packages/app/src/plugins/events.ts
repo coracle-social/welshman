@@ -2,8 +2,8 @@ import {filter, spec} from "@welshman/lib"
 import type {Maybe} from "@welshman/lib"
 import type {Filter, TrustedEvent} from "@welshman/util"
 import {
-  deriveArray,
   deriveEvents,
+  deriveEventsArray,
   deriveEventsAsc,
   deriveEventsByIdByUrl,
   deriveEventsByIdForUrl,
@@ -12,41 +12,31 @@ import {
   deriveIsDeleted,
   makeDeriveEvent,
   projection,
+  derived,
 } from "@welshman/store"
-import type {EventsById, EventsByIdByUrl, Projection} from "@welshman/store"
+import type {AsyncProjection, EventsById, EventsByIdByUrl, Projection} from "@welshman/store"
 import type {Relay} from "@welshman/domain"
-import {derived} from "svelte/store"
 import {Network} from "./network.js"
 import {Relays} from "./relays.js"
 import type {IApp} from "../app.js"
 
-/**
- * Reactive views over the app's repository. Every method binds this app's
- * repository and tracker and hands back a `Projection` — read it synchronously
- * with `.get()`, or subscribe to `.$` — so callers never build one from the
- * other, and never construct `{repository, tracker}` by hand.
- *
- * Each view reads through a direct repository/tracker query rather than through
- * its derived store. Those queries are index-backed; standing a derived store up
- * and tearing it down just to read a value is not. `@welshman/store` pairs the
- * two, so a view over a single store passes neither half.
- */
+/** Views over the app's repository, each holding its last value until a read answers. */
 export class Events {
   constructor(readonly app: IApp) {}
 
-  byId = (filters: Filter[] = [{}]): Projection<EventsById> =>
+  byId = (filters: Filter[] = [{}]): AsyncProjection<EventsById> =>
     deriveEventsById({repository: this.app.repository, filters})
 
-  all = (filters: Filter[] = [{}]): Projection<TrustedEvent[]> =>
+  all = (filters: Filter[] = [{}]): AsyncProjection<TrustedEvent[]> =>
     deriveEvents({repository: this.app.repository, filters})
 
-  asc = (filters: Filter[] = [{}]): Projection<TrustedEvent[]> =>
+  asc = (filters: Filter[] = [{}]): AsyncProjection<TrustedEvent[]> =>
     deriveEventsAsc(this.byId(filters))
 
-  desc = (filters: Filter[] = [{}]): Projection<TrustedEvent[]> =>
+  desc = (filters: Filter[] = [{}]): AsyncProjection<TrustedEvent[]> =>
     deriveEventsDesc(this.byId(filters))
 
-  one = (idOrAddress: string, relays: string[] = []): Projection<Maybe<TrustedEvent>> =>
+  one = (idOrAddress: string, relays: string[] = []): AsyncProjection<Maybe<TrustedEvent>> =>
     makeDeriveEvent({
       repository: this.app.repository,
       includeDeleted: true,
@@ -59,34 +49,30 @@ export class Events {
 
   // Scoped to one relay, via the tracker
 
-  byIdForUrl = (url: string, filters: Filter[] = [{}]): Projection<EventsById> =>
-    deriveEventsByIdForUrl({
-      url,
-      filters,
-      tracker: this.app.tracker,
-      repository: this.app.repository,
-    })
+  byIdForUrl = (url: string, filters: Filter[] = [{}]): AsyncProjection<EventsById> =>
+    deriveEventsByIdForUrl({url, filters, repository: this.app.repository})
 
-  forUrl = (url: string, filters: Filter[] = [{}]): Projection<TrustedEvent[]> =>
-    deriveArray(this.byIdForUrl(url, filters))
+  forUrl = (url: string, filters: Filter[] = [{}]): AsyncProjection<TrustedEvent[]> =>
+    deriveEventsArray(this.byIdForUrl(url, filters))
 
-  byIdByUrl = (filters: Filter[] = [{}]): Projection<EventsByIdByUrl> =>
-    deriveEventsByIdByUrl({
-      filters,
-      tracker: this.app.tracker,
-      repository: this.app.repository,
-    })
+  byIdByUrl = (filters: Filter[] = [{}]): AsyncProjection<EventsByIdByUrl> =>
+    deriveEventsByIdByUrl({filters, repository: this.app.repository})
 
-  relaySignedForUrl = (url: string, filters: Filter[] = [{}]): Projection<TrustedEvent[]> => {
+  relaySignedForUrl = (url: string, filters: Filter[] = [{}]): AsyncProjection<TrustedEvent[]> => {
     const forUrl = this.forUrl(url, filters)
+    const relaySigned = (events: TrustedEvent[]) =>
+      filter(spec({pubkey: this.app.use(Relays).get(url)?.self}), events)
 
-    return projection(
-      derived(
-        [this.app.use(Relays).one(url), forUrl.$],
-        ([$relay, $events]: [Maybe<Relay>, TrustedEvent[]]) =>
-          filter(spec({pubkey: $relay?.self}), $events),
+    return {
+      ...projection(
+        derived(
+          [this.app.use(Relays).one(url), forUrl.$],
+          ([$relay, $events]: [Maybe<Relay>, TrustedEvent[]]) =>
+            filter(spec({pubkey: $relay?.self}), $events),
+        ),
+        () => relaySigned(forUrl.get()),
       ),
-      () => filter(spec({pubkey: this.app.use(Relays).get(url)?.self}), forUrl.get()),
-    )
+      load: async () => relaySigned(await forUrl.load()),
+    }
   }
 }

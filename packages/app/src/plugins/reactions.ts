@@ -23,7 +23,7 @@ export class Reactions {
     // A reaction to a NIP-29 room message goes to the room's relay — where the
     // target event lives (per the tracker).
     const room = tagValue(tagSpec("h"), event.tags)
-    const [url] = this.app.tracker.getRelays(event.id)
+    const [url] = this.app.repository.tracker.getRelays(event.id)
 
     if (room && url) writer.setRoom(url, room)
 

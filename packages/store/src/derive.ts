@@ -1,29 +1,43 @@
-import {derived, readable, Readable} from "svelte/store"
 import {
   on,
   gt,
   now,
   noop,
+  defer,
   mapPop,
   LRUCache,
-  Maybe,
-  MaybeAsync,
   call,
   sortBy,
   first,
+  batch,
+  indexBy,
 } from "@welshman/lib"
-import {
-  matchFilters,
-  getIdFilters,
-  Filter,
-  TrustedEvent,
-  sortEventsAsc,
-  sortEventsDesc,
-  getIdOrAddress,
-} from "@welshman/util"
-import {Repository, RepositoryUpdate, Tracker} from "@welshman/net"
+import type {Maybe, MaybeAsync} from "@welshman/lib"
+import {getIdFilters, sortEventsAsc, sortEventsDesc, getIdOrAddress} from "@welshman/util"
+import type {Filter, TrustedEvent} from "@welshman/util"
+import {derived, readable} from "./svelte.js"
+import type {Readable, Unsubscriber} from "./svelte.js"
 import {deriveDeduplicated, projection, projectFrom} from "./misc.js"
 import type {Projection} from "./misc.js"
+import type {ObserveOptions, Repository, RepositoryUpdate} from "./repository/core.js"
+
+/** A `Projection` whose value comes from a `Repository`, with `load` for a fresh read. */
+export type AsyncProjection<T> = Projection<T> & {
+  load: () => Promise<T>
+}
+
+/** Build an `AsyncProjection` derived from another, whose `load` reads `src` fresh. */
+export const projectAsync = <S, U>(
+  src: AsyncProjection<S>,
+  read: ($: S) => U,
+): AsyncProjection<U> => ({...projectFrom(src, read), load: async () => read(await src.load())})
+
+// The filters narrowed to `ids`, for checking which of them match
+const narrowFilters = (filters: Filter[], ids: string[]) =>
+  filters.map(filter => ({
+    ...filter,
+    ids: filter.ids ? filter.ids.filter(id => ids.includes(id)) : ids,
+  }))
 
 // Events by id
 
@@ -35,61 +49,103 @@ export type EventsByIdOptions = {
   includeDeleted?: boolean
 }
 
-export const getEventsById = ({filters, repository, includeDeleted}: EventsByIdOptions) => {
-  const eventsById = new Map<string, TrustedEvent>()
+export const getEventsById = async ({filters, repository, includeDeleted}: EventsByIdOptions) => {
+  const events = await repository.query(filters, {includeDeleted})
 
-  for (const event of repository.query(filters, {includeDeleted})) {
-    eventsById.set(event.id, event)
-  }
-
-  return eventsById
+  return indexBy(event => event.id, events)
 }
 
-export const deriveEventsById = (options: EventsByIdOptions): Projection<EventsById> => {
-  const {filters, repository, includeDeleted} = options
+// Keeps `eventsById` in step with the repository, refilling it when the read answers
+const syncEventsById = (
+  eventsById: EventsById,
+  set: (eventsById: EventsById) => void,
+): Required<Pick<ObserveOptions, "onLoad" | "onUpdate">> => ({
+  onLoad: events => {
+    eventsById.clear()
 
-  const store = readable<EventsById>(new Map(), set => {
-    const eventsById = getEventsById(options)
+    for (const event of events) {
+      eventsById.set(event.id, event)
+    }
 
     set(eventsById)
+  },
+  onUpdate: ({added, removed}) => {
+    let dirty = false
 
-    return on(repository, "update", ({added, removed}: RepositoryUpdate) => {
-      let dirty = false
+    for (const event of added) {
+      eventsById.set(event.id, event)
+      dirty = true
+    }
 
-      for (const event of added) {
-        if (matchFilters(filters, event)) {
-          dirty = true
-          eventsById.set(event.id, event)
-        }
-      }
+    for (const id of removed) {
+      dirty = eventsById.delete(id) || dirty
+    }
 
-      if (!includeDeleted) {
-        for (const id of removed) {
-          if (mapPop(id, eventsById)) {
-            dirty = true
-          }
-        }
-      }
+    if (dirty) {
+      set(eventsById)
+    }
+  },
+})
 
-      if (dirty) {
-        set(eventsById)
-      }
-    })
-  })
+/** The events matching `filters`, kept current. It holds its last value until the read answers. */
+export const deriveEventsById = (options: EventsByIdOptions): AsyncProjection<EventsById> => {
+  const {filters, repository, includeDeleted} = options
+  const eventsById: EventsById = new Map()
 
-  return projection(store, () => getEventsById(options))
+  const $ = readable<EventsById>(eventsById, set =>
+    repository.observe({filters, includeDeleted, ...syncEventsById(eventsById, set)}),
+  )
+
+  return {...projection($, () => eventsById), load: () => getEventsById(options)}
 }
 
+export type ObserveEventsByIdOptions = EventsByIdOptions & {
+  onEvents: (eventsById: EventsById) => void
+}
+
+/** Calls `onEvents` with the matches once the read answers, then on each change, until stopped. */
+export const observeEventsById = ({
+  filters,
+  repository,
+  includeDeleted,
+  onEvents,
+}: ObserveEventsByIdOptions): Unsubscriber => {
+  const {onLoad, onUpdate} = syncEventsById(new Map(), onEvents)
+
+  let loaded = false
+
+  return repository.observe({
+    filters,
+    includeDeleted,
+    onLoad: events => {
+      loaded = true
+      onLoad(events)
+    },
+    // What changes before the read answers is in what onLoad receives
+    onUpdate: update => {
+      if (loaded) {
+        onUpdate(update)
+      }
+    },
+  })
+}
+
+const toArray = <T>(itemsById: Map<string, T>) => Array.from(itemsById.values())
+
 export const deriveArray = <T>(itemsById: Projection<Map<string, T>>) =>
-  projectFrom(itemsById, $itemsById => Array.from($itemsById.values()))
+  projectFrom(itemsById, toArray)
 
-export const deriveEventsAsc = (eventsById: Projection<EventsById>) =>
-  projectFrom(eventsById, $eventsById => sortEventsAsc($eventsById.values()))
+export const deriveEventsArray = (eventsById: AsyncProjection<EventsById>) =>
+  projectAsync(eventsById, toArray)
 
-export const deriveEventsDesc = (eventsById: Projection<EventsById>) =>
-  projectFrom(eventsById, $eventsById => sortEventsDesc($eventsById.values()))
+export const deriveEventsAsc = (eventsById: AsyncProjection<EventsById>) =>
+  projectAsync(eventsById, $eventsById => sortEventsAsc($eventsById.values()))
 
-export const deriveEvents = (options: EventsByIdOptions) => deriveArray(deriveEventsById(options))
+export const deriveEventsDesc = (eventsById: AsyncProjection<EventsById>) =>
+  projectAsync(eventsById, $eventsById => sortEventsDesc($eventsById.values()))
+
+export const deriveEvents = (options: EventsByIdOptions) =>
+  deriveEventsArray(deriveEventsById(options))
 
 export type EventOptions = {
   repository: Repository
@@ -98,35 +154,40 @@ export type EventOptions = {
 }
 
 export const makeDeriveEvent = ({repository, includeDeleted = false, onDerive}: EventOptions) => {
-  return (idOrAddress: string, ...args: any[]): Projection<Maybe<TrustedEvent>> => {
+  return (idOrAddress: string, ...args: any[]): AsyncProjection<Maybe<TrustedEvent>> => {
     const filters = getIdFilters([idOrAddress])
+    const load = async () => {
+      const events = await repository.query(filters, {includeDeleted})
+
+      return first(events)
+    }
+    let event: Maybe<TrustedEvent>
 
     onDerive?.(filters, ...args)
 
-    const store = readable<Maybe<TrustedEvent>>(undefined, set => {
-      let event = first(repository.query(filters, {includeDeleted}))
-
-      set(event)
-
-      return on(repository, "update", ({added, removed}: RepositoryUpdate) => {
-        if (!includeDeleted) {
-          for (const id of removed) {
-            if (event?.id === id) {
-              set(undefined)
-            }
+    const $ = readable<Maybe<TrustedEvent>>(event, set =>
+      repository.observe({
+        filters,
+        includeDeleted,
+        onLoad: events => {
+          event = first(events)
+          set(event)
+        },
+        onUpdate: ({added, removed}) => {
+          if (event && removed.has(event.id)) {
+            event = undefined
+            set(event)
           }
-        }
 
-        for (const newEvent of added) {
-          if (matchFilters(filters, newEvent)) {
+          for (const newEvent of added) {
             event = newEvent
             set(event)
           }
-        }
-      })
-    })
+        },
+      }),
+    )
 
-    return projection(store, () => first(repository.query(filters, {includeDeleted})))
+    return {...projection($, () => event), load}
   }
 }
 
@@ -134,21 +195,18 @@ export const makeDeriveEvent = ({repository, includeDeleted = false, onDerive}: 
 
 export type EventsByIdByUrl = Map<string, EventsById>
 
-export type EventsByIdByUrlOptions = EventsByIdOptions & {
-  tracker: Tracker
-}
-
-export const getEventsByIdByUrl = ({
+export const getEventsByIdByUrl = async ({
   filters,
-  tracker,
   repository,
   includeDeleted,
-}: EventsByIdByUrlOptions) => {
+}: EventsByIdOptions) => {
   const eventsByIdByUrl: EventsByIdByUrl = new Map()
+  const events = await repository.query(filters, {includeDeleted})
 
-  for (const event of repository.query(filters, {includeDeleted})) {
-    for (const url of tracker.getRelays(event.id)) {
+  for (const event of events) {
+    for (const url of repository.tracker.getRelays(event.id)) {
       let eventsById = eventsByIdByUrl.get(url)
+
       if (!eventsById) {
         eventsById = new Map()
         eventsByIdByUrl.set(url, eventsById)
@@ -161,17 +219,19 @@ export const getEventsByIdByUrl = ({
   return eventsByIdByUrl
 }
 
+/** The events matching `filters`, grouped by each relay the tracker has seen them on. */
 export const deriveEventsByIdByUrl = (
-  options: EventsByIdByUrlOptions,
-): Projection<EventsByIdByUrl> => {
-  const {filters, tracker, repository, includeDeleted} = options
+  options: EventsByIdOptions,
+): AsyncProjection<EventsByIdByUrl> => {
+  const {filters, repository, includeDeleted} = options
+  const {tracker} = repository
+  let eventsByIdByUrl: EventsByIdByUrl = new Map()
 
-  const store = readable<EventsByIdByUrl>(new Map(), set => {
-    const eventsByIdByUrl = getEventsByIdByUrl(options)
+  const $ = readable<EventsByIdByUrl>(eventsByIdByUrl, set => {
+    // Every match, keyed or not, so a relay seen later can key it
+    const matched = new Map<string, TrustedEvent>()
 
     const addEvent = (url: string, event: TrustedEvent) => {
-      if (!matchFilters(filters, event)) return false
-
       const eventsById = eventsByIdByUrl.get(url)
 
       // The repository swaps a changed copy of a held event in under the same id.
@@ -205,32 +265,54 @@ export const deriveEventsByIdByUrl = (
       return false
     }
 
-    set(eventsByIdByUrl)
+    const observe = () =>
+      repository.observe({
+        filters,
+        includeDeleted,
+        onLoad: events => {
+          matched.clear()
+          eventsByIdByUrl = new Map()
 
-    const unsubscribers = [
-      on(repository, "update", ({added, removed}: RepositoryUpdate) => {
-        let dirty = false
+          for (const event of events) {
+            matched.set(event.id, event)
 
-        for (const event of added) {
-          for (const url of tracker.getRelays(event.id)) {
-            dirty = addEvent(url, event) || dirty
+            for (const url of tracker.getRelays(event.id)) {
+              addEvent(url, event)
+            }
           }
-        }
 
-        if (!includeDeleted) {
+          set(eventsByIdByUrl)
+        },
+        onUpdate: ({added, removed}) => {
+          let dirty = false
+
+          for (const event of added) {
+            matched.set(event.id, event)
+
+            for (const url of tracker.getRelays(event.id)) {
+              dirty = addEvent(url, event) || dirty
+            }
+          }
+
           for (const id of removed) {
+            matched.delete(id)
+
             for (const url of tracker.getRelays(id)) {
               dirty = removeEvent(url, id) || dirty
             }
           }
-        }
 
-        if (dirty) {
-          set(eventsByIdByUrl)
-        }
-      }),
+          if (dirty) {
+            set(eventsByIdByUrl)
+          }
+        },
+      })
+
+    let stop = observe()
+
+    const unsubscribers = [
       on(tracker, "add", (id: string, url: string) => {
-        const event = repository.getEvent(id)
+        const event = matched.get(id)
 
         if (event && addEvent(url, event)) {
           set(eventsByIdByUrl)
@@ -242,111 +324,118 @@ export const deriveEventsByIdByUrl = (
         }
       }),
       on(tracker, "load", () => {
-        eventsByIdByUrl.clear()
-
-        for (const event of repository.query(filters, {includeDeleted})) {
-          for (const url of tracker.getRelays(event.id)) {
-            addEvent(url, event)
-          }
-        }
-
-        set(eventsByIdByUrl)
+        stop()
+        stop = observe()
       }),
       on(tracker, "clear", () => {
-        eventsByIdByUrl.clear()
+        eventsByIdByUrl = new Map()
 
         set(eventsByIdByUrl)
       }),
     ]
 
-    return () => unsubscribers.forEach(call)
+    return () => {
+      stop()
+      unsubscribers.forEach(call)
+    }
   })
 
-  return projection(store, () => getEventsByIdByUrl(options))
+  return {...projection($, () => eventsByIdByUrl), load: () => getEventsByIdByUrl(options)}
 }
 
 export type EventsByIdForUrlOptions = EventsByIdOptions & {
   url: string
-  tracker: Tracker
 }
 
-/**
- * The events one relay has been seen to hold, narrowed by the filters. The filters choose the
- * index and the tracker answers provenance per event, so the cost tracks what the caller asked
- * for, and a limit counts only events on the relay.
- */
-export const getEventsByIdForUrl = ({
+/** The events one relay has been seen to hold, with any limit counting only those events. */
+export const getEventsByIdForUrl = async ({
   url,
   filters,
-  tracker,
   repository,
   includeDeleted,
 }: EventsByIdForUrlOptions) => {
-  const eventsById: EventsById = new Map()
-  const where = (event: TrustedEvent) => tracker.hasRelay(event.id, url)
+  const events = await repository.query(filters, {includeDeleted, relay: url})
 
-  for (const event of repository.query(filters, {includeDeleted, where})) {
-    eventsById.set(event.id, event)
-  }
-
-  return eventsById
+  return indexBy(event => event.id, events)
 }
+
+const onLookUpError = (error: unknown) =>
+  console.error("Failed to look up events seen on a relay", error)
 
 export const deriveEventsByIdForUrl = (
   options: EventsByIdForUrlOptions,
-): Projection<EventsById> => {
-  const {url, filters, tracker, repository, includeDeleted} = options
+): AsyncProjection<EventsById> => {
+  const {url, filters, repository, includeDeleted} = options
+  const {tracker} = repository
+  const eventsById: EventsById = new Map()
 
-  const belongs = (event: TrustedEvent) =>
-    tracker.hasRelay(event.id, url) && matchFilters(filters, event)
+  const $ = readable(eventsById, set => {
+    const sync = syncEventsById(eventsById, set)
+    // Ids seen on the relay while the read is in flight, which the read may well answer itself
+    let seenWhileReading: Maybe<Set<string>>
+    let stopped = false
 
-  let eventsById = getEventsByIdForUrl(options)
+    const observe = () => {
+      seenWhileReading = new Set()
 
-  const store = readable(eventsById, set => {
-    const reset = () => {
-      eventsById = getEventsByIdForUrl(options)
-      set(eventsById)
-    }
+      return repository.observe({
+        filters,
+        includeDeleted,
+        relay: url,
+        onUpdate: sync.onUpdate,
+        onLoad: events => {
+          const seen = seenWhileReading ?? []
 
-    reset()
+          seenWhileReading = undefined
+          sync.onLoad(events)
 
-    const unsubscribers = [
-      on(repository, "update", ({added, removed}: RepositoryUpdate) => {
-        let dirty = false
-
-        for (const event of added) {
-          if (belongs(event)) {
-            eventsById.set(event.id, event)
-            dirty = true
-          }
-        }
-
-        if (!includeDeleted) {
-          for (const id of removed) {
-            if (eventsById.has(id)) {
-              eventsById.delete(id)
-              dirty = true
+          for (const id of seen) {
+            if (!eventsById.has(id)) {
+              check(id)
             }
           }
-        }
+        },
+      })
+    }
 
-        if (dirty) {
-          set(eventsById)
+    // An event the repository already held can be seen on this relay later, so look those up
+    const lookUp = async (ids: string[]) => {
+      const events = await repository.query(narrowFilters(filters, ids), {includeDeleted})
+      let dirty = false
+
+      for (const event of events) {
+        if (!stopped && tracker.hasRelay(event.id, url) && !eventsById.has(event.id)) {
+          eventsById.set(event.id, event)
+          dirty = true
         }
-      }),
+      }
+
+      if (dirty) {
+        set(eventsById)
+      }
+    }
+
+    const check = batch(100, (ids: string[]) => lookUp(ids).catch(onLookUpError))
+
+    const reset = () => {
+      stop()
+      stop = observe()
+    }
+
+    let stop = observe()
+
+    const unsubscribers = [
       on(tracker, "add", (id: string, trackedUrl: string) => {
-        if (trackedUrl === url) {
-          const event = repository.getEvent(id)
-
-          if (event && belongs(event)) {
-            eventsById.set(id, event)
-            set(eventsById)
+        if (trackedUrl === url && !eventsById.has(id)) {
+          if (seenWhileReading) {
+            seenWhileReading.add(id)
+          } else {
+            check(id)
           }
         }
       }),
       on(tracker, "remove", (id: string, trackedUrl: string) => {
-        if (trackedUrl === url && eventsById.has(id)) {
-          eventsById.delete(id)
+        if (trackedUrl === url && eventsById.delete(id)) {
           set(eventsById)
         }
       }),
@@ -354,10 +443,14 @@ export const deriveEventsByIdForUrl = (
       on(tracker, "clear", reset),
     ]
 
-    return () => unsubscribers.forEach(call)
+    return () => {
+      stopped = true
+      stop()
+      unsubscribers.forEach(call)
+    }
   })
 
-  return projection(store, () => getEventsByIdForUrl(options))
+  return {...projection($, () => eventsById), load: () => getEventsByIdForUrl(options)}
 }
 
 // Items by key
@@ -368,27 +461,46 @@ export type EventToItem<T> = (event: TrustedEvent) => MaybeAsync<Maybe<T>>
 
 export type GetItem<T> = (key: string, ...args: any[]) => MaybeAsync<Maybe<T>>
 
-/**
- * A keyed collection of items built from events: a `Projection` over an index, plus a
- * `read` that waits out the parses the index has outstanding.
- *
- * `eventToItem` returns a promise for any kind that decrypts, so the item an event
- * builds is committed after the event was read rather than with it. `read` is how a
- * caller gets an item the collection has seen the event for but not yet parsed.
- */
+/** Items keyed from events, with a `read` that waits out the query and parses still pending. */
 export type ItemCollection<T> = Projection<ItemsByKey<T>> & {
   read: (key: string) => MaybeAsync<Maybe<T>>
 }
 
-const asCollection = <T>(
-  store: Readable<ItemsByKey<T>>,
-  pending: Map<string, Promise<unknown>>,
-): ItemCollection<T> => {
-  const self = projection(store)
+type Pending = Map<string | symbol, Promise<unknown>>
 
-  // Subscribing queues the parses, so a key the index lacks is read, drained, and read again
-  const read = (key: string) =>
-    self.get().get(key) ?? Promise.all(pending.values()).then(() => self.get().get(key))
+const asCollection = <T>(
+  $: Readable<ItemsByKey<T>>,
+  itemsByKey: ItemsByKey<T>,
+  pending: Pending,
+  repository: Repository,
+): ItemCollection<T> => {
+  const self = projection($, () => itemsByKey)
+
+  // While subscribed, wait out pending writes, then the query and parses if the key is missing
+  const read = (key: string) => {
+    const writes = repository.pendingWrites()
+
+    return (
+      (writes ? undefined : itemsByKey.get(key)) ??
+      call(async () => {
+        const unsubscribe = $.subscribe(noop)
+
+        try {
+          await writes
+
+          if (!itemsByKey.has(key)) {
+            while (pending.size > 0) {
+              await Promise.all(pending.values())
+            }
+          }
+
+          return itemsByKey.get(key)
+        } finally {
+          unsubscribe()
+        }
+      })
+    )
+  }
 
   return {...self, read}
 }
@@ -403,7 +515,7 @@ const onParseError = (error: unknown) =>
 const buildItem = <T>(
   event: TrustedEvent,
   eventToItem: EventToItem<T>,
-  pending: Map<string, Promise<unknown>>,
+  pending: Pending,
   commit: (item: Maybe<T>) => boolean | void,
 ) => {
   let changed = false
@@ -434,6 +546,43 @@ const buildItem = <T>(
   return changed
 }
 
+// The read a subscription starts is tracked with the parses, so `read` waits for both
+const QUERY = Symbol("query")
+
+// Observe the repository, recording the read in `pending` until it answers or the observer stops
+const observePending = (
+  repository: Repository,
+  pending: Pending,
+  options: ObserveOptions,
+): Unsubscriber => {
+  const loaded = defer<void, unknown>()
+
+  const done = () => {
+    if (pending.get(QUERY) === loaded) pending.delete(QUERY)
+  }
+
+  pending.set(QUERY, loaded)
+
+  const stop = repository.observe({
+    ...options,
+    onLoad: events => {
+      options.onLoad?.(events)
+      done()
+      loaded.resolve()
+    },
+    onError: error => {
+      done()
+      loaded.reject(error)
+    },
+  })
+
+  return () => {
+    stop()
+    done()
+    loaded.resolve()
+  }
+}
+
 export type ItemsByKeyOptions<T> = {
   getKey: (item: T) => string
   filters: Filter[]
@@ -449,14 +598,14 @@ export const deriveItemsByKey = <T>({
   eventToItem,
   includeDeleted,
 }: ItemsByKeyOptions<T>): ItemCollection<T> => {
-  const pending = new Map<string, Promise<unknown>>()
+  const pending: Pending = new Map()
   const itemsByKey = new Map<string, T>()
   // The event owning each key, so removing a superseded event leaves its successor's entry
   const ownerByKey = new Map<string, string>()
   // The key each event contributed, for teardown.
   const keyById = new Map<string, string>()
 
-  const store = readable(itemsByKey, set => {
+  const $ = readable(itemsByKey, set => {
     const commit = (id: string, item: Maybe<T>) => {
       if (item) {
         const key = getKey(item)
@@ -489,49 +638,43 @@ export const deriveItemsByKey = <T>({
       return owns
     }
 
-    // The index outlives a subscription, so a subscribe drops what left the repository meanwhile
-    const catchUp = () => {
-      const events = repository.query(filters, {includeDeleted})
-      const ids = new Set(events.map(event => event.id))
-      let dirty = false
+    return observePending(repository, pending, {
+      filters,
+      includeDeleted,
+      // The index outlives a subscription, so a subscribe drops what left the repository meanwhile
+      onLoad: events => {
+        const ids = new Set(events.map(event => event.id))
+        let dirty = false
 
-      for (const id of Array.from(keyById.keys())) {
-        if (!ids.has(id)) {
-          dirty = removeEvent(id) || dirty
+        for (const id of Array.from(keyById.keys())) {
+          if (!ids.has(id)) {
+            dirty = removeEvent(id) || dirty
+          }
         }
-      }
 
-      if (dirty) set(itemsByKey)
+        if (dirty) set(itemsByKey)
 
-      for (const event of events) {
-        addEvent(event)
-      }
-    }
-
-    catchUp()
-
-    return on(repository, "update", ({added, removed}: RepositoryUpdate) => {
-      for (const event of added) {
-        if (matchFilters(filters, event)) {
+        for (const event of events) {
           addEvent(event)
         }
-      }
-
-      if (!includeDeleted) {
+      },
+      onUpdate: ({added, removed}) => {
         let dirty = false
+
+        for (const event of added) {
+          addEvent(event)
+        }
 
         for (const id of removed) {
           dirty = removeEvent(id) || dirty
         }
 
-        if (dirty) {
-          set(itemsByKey)
-        }
-      }
+        if (dirty) set(itemsByKey)
+      },
     })
   })
 
-  return asCollection(store, pending)
+  return asCollection($, itemsByKey, pending, repository)
 }
 
 // Items by key, scoped by relay url
@@ -545,7 +688,6 @@ export type ItemsByKeyByUrlOptions<T> = {
   getKey: (item: T, url: string) => string | undefined
   filters: Filter[]
   repository: Repository
-  tracker: Tracker
   eventToItem: EventToItem<T>
   includeDeleted?: boolean
   // A store whose changes (after the first) trigger a full re-evaluation. Use it
@@ -554,33 +696,27 @@ export type ItemsByKeyByUrlOptions<T> = {
   revalidateOn?: Readable<unknown>
 }
 
-/**
- * Like `deriveItemsByKey`, but relay-scoped: an event is keyed once per relay
- * it has been seen on (via the tracker), using `getKey(item, url)`. This is the
- * substrate for relay-dependent collections — NIP-29 rooms, relay membership,
- * relay roles — where the same addressable coordinate can exist independently
- * on multiple relays.
- */
+/** Like `deriveItemsByKey`, but keying each event once per relay the tracker has seen it on. */
 export const deriveItemsByKeyByUrl = <T>({
   getKey,
   filters,
   repository,
-  tracker,
   eventToItem,
   includeDeleted,
   revalidateOn,
 }: ItemsByKeyByUrlOptions<T>): ItemCollection<T> => {
-  const pending = new Map<string, Promise<unknown>>()
+  const {tracker} = repository
+  const pending: Pending = new Map()
   const itemsByKey = new Map<string, T>()
   // Which event currently owns each key, as in `deriveItemsByKey`.
   const ownerByKey = new Map<string, string>()
   // The key each event contributed on each relay url, for teardown.
   const keysById = new Map<string, Map<string, string>>()
-  // What each event parsed to, so a rebuild re-keys it without parsing it again.
+  // What each event parsed to, so re-keying it never parses it again
   const itemsById = new Map<string, T>()
 
-  const store = readable(itemsByKey, set => {
-    // Held while a catch-up keys its events, so a rebuild emits once rather than per event
+  const $ = readable(itemsByKey, set => {
+    // Held while a read's answer keys its events, so a rebuild emits once rather than per event
     let holding = false
 
     const setKey = (key: string, id: string, url: string, item: T) => {
@@ -676,28 +812,6 @@ export const deriveItemsByKeyByUrl = <T>({
       return dropKey(key, id)
     }
 
-    const catchUp = (cleared = false) => {
-      const events = repository.query(filters, {includeDeleted})
-      const ids = new Set(events.map(event => event.id))
-      let dirty = cleared
-
-      for (const id of Array.from(keysById.keys())) {
-        if (!ids.has(id)) {
-          dirty = removeEvent(id) || dirty
-        }
-      }
-
-      holding = true
-
-      for (const event of events) {
-        dirty = addEvent(event) || dirty
-      }
-
-      holding = false
-
-      if (dirty) set(itemsByKey)
-    }
-
     const clear = () => {
       const dirty = itemsByKey.size > 0
 
@@ -708,33 +822,61 @@ export const deriveItemsByKeyByUrl = <T>({
       return dirty
     }
 
-    const rebuild = () => catchUp(clear())
+    const observe = (cleared = false) =>
+      observePending(repository, pending, {
+        filters,
+        includeDeleted,
+        onLoad: events => {
+          const ids = new Set(events.map(event => event.id))
+          let dirty = cleared
 
-    catchUp()
+          for (const id of Array.from(itemsById.keys())) {
+            if (!ids.has(id)) {
+              dirty = removeEvent(id) || dirty
+            }
+          }
 
-    const unsubscribers = [
-      on(repository, "update", ({added, removed}: RepositoryUpdate) => {
-        for (const event of added) {
-          if (matchFilters(filters, event)) {
+          holding = true
+
+          for (const event of events) {
+            dirty = addEvent(event) || dirty
+          }
+
+          holding = false
+
+          if (dirty) set(itemsByKey)
+        },
+        onUpdate: ({added, removed}) => {
+          let dirty = false
+
+          for (const event of added) {
             addEvent(event)
           }
-        }
-
-        if (!includeDeleted) {
-          let dirty = false
 
           for (const id of removed) {
             dirty = removeEvent(id) || dirty
           }
 
           if (dirty) set(itemsByKey)
-        }
-      }),
-      on(tracker, "add", (id: string, url: string) => {
-        const event = repository.getEvent(id)
+        },
+      })
 
-        if (event && matchFilters(filters, event)) {
-          addEvent(event)
+    let stop = observe()
+
+    // A rebuild keeps the parsed items, which the read's answer re-keys against the tracker
+    const rebuild = () => {
+      const cleared = clear()
+
+      stop()
+      stop = observe(cleared)
+    }
+
+    const unsubscribers = [
+      on(tracker, "add", (id: string) => {
+        const item = itemsById.get(id)
+
+        if (item) {
+          commit(id, item)
         }
       }),
       on(tracker, "remove", (id: string, url: string) => {
@@ -765,10 +907,13 @@ export const deriveItemsByKeyByUrl = <T>({
       )
     }
 
-    return () => unsubscribers.forEach(call)
+    return () => {
+      stop()
+      unsubscribers.forEach(call)
+    }
   })
 
-  return asCollection(store, pending)
+  return asCollection($, itemsByKey, pending, repository)
 }
 
 export const deriveItems = <T>(itemsByKeyStore: Readable<ItemsByKey<T>>) =>

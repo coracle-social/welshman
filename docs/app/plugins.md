@@ -13,9 +13,9 @@ const profiles = app.use(Profiles)   // new Profiles(app), memoized per app
 | `MapPlugin<T>` | Its own `Map` | No | Local, non-event data (relay stats, plaintext) |
 | `LoadableMapPlugin<T>` | Its own `Map` | Yes (HTTP) | Relay NIP-11 info, NIP-05 handles, zappers |
 | `DerivedPlugin<T>` | The `repository` | Yes (events) | Data derived from nostr events (profiles, lists, …) |
-| `RelayScopedDerivedPlugin<T>` | The `repository` and `tracker` | Yes (events) | Event data keyed per relay (NIP-29 rooms, relay roles) |
+| `RelayScopedDerivedPlugin<T>` | The `repository` and its `tracker` | Yes (events) | Event data keyed per relay (NIP-29 rooms, relay roles) |
 
-`DerivedPlugin` is the most common. It is a live view over the app's event repository, so cached events appear immediately and new ones stream in.
+`DerivedPlugin` is the most common. It is a live view over the app's repository: stored events appear once its first query answers, and new ones stream in.
 
 ### `MapPlugin<T>`
 
@@ -55,7 +55,7 @@ Subscribing to `one(key)` triggers a lazy `load`. Caching, in-flight de-duplicat
 
 ### `DerivedPlugin<T>`
 
-A keyed collection derived from repository events. The repository is the only source of truth, and the plugin keeps no map of its own.
+A keyed collection derived from stored events. The repository is the only source of truth. The collection stays subscribed for the life of the app, so it holds the parsed items in memory and `get(key)` answers synchronously once its first query lands. That holds for a `SqliteRepository` too: first use reads every stored event the collection's filters match.
 
 ```typescript
 type DerivedPluginOptions<T> = {
@@ -79,7 +79,7 @@ abstract class DerivedPlugin<T> {
 }
 ```
 
-`index` comes from `@welshman/store`'s `deriveItemsByKey({filters, eventToItem, getKey, repository: app.repository})`. It is a `Projection` over the keyed map plus an [`ItemCollection`](../store/repository#indexed-collections)'s `read(key)`. `eventToItem` may be async, for lists with encrypted entries.
+`index` comes from `@welshman/store`'s `deriveItemsByKey({filters, eventToItem, getKey, repository: app.repository})`. It is a `Projection` over the keyed map plus an [`ItemCollection`](../store/derivations#indexed-collections)'s `read(key)`. `eventToItem` may be async, for lists with encrypted entries.
 
 ### `RelayScopedDerivedPlugin<T>`
 
@@ -87,23 +87,18 @@ A `DerivedPlugin` whose `getKey(item, url)` runs once per relay the event was se
 
 ## Lifecycle of a `DerivedPlugin` read
 
-1. **Read (cached):** `get(key)` (sync) or `one(key)` (reactive) returns whatever already matches in the repository.
+1. **Read (cached):** `get(key)` (sync) or `one(key)` (reactive) returns whatever the collection already holds.
 2. **Lazy load:** subscribing to `one(key)` (or calling `load(key)`) triggers `fetch(key)`. Caching skips recently-loaded keys; in-flight calls for the same key collapse; failures back off exponentially.
 3. **Decode:** inbound events flow through `eventToItem`. Async decoders resolve and update the index when ready.
 4. **Derive:** convenience accessors (`display(...)`, `urls(...)`, …) are `project(key, read)` calls returning a `Projection<U>`.
 
-`forceLoad` bypasses the cache and resolves to the freshly-read item. Both loaders read through [`index.read`](../store/repository#indexed-collections), which waits out the collection's outstanding parses, so an event the load delivered is in the index before they report the item absent.
+`forceLoad` bypasses the cache and resolves to the freshly-read item. Both loaders read through [`index.read`](../store/derivations#indexed-collections), which waits out the collection's seeding query and outstanding parses, so an event the load delivered is in the index before they report the item absent.
 
 A collection of a replaceable kind the user owns one of delegates its `update` to `app.use(Domain).update(Kind, this.forceLoad, fn)`, which seeds a writer with the user's own event, hands it to the caller's edit and returns the `Command` that publishes it.
 
-## Repository-derived stores
+## Store-derived stores
 
-A custom store derived straight from the repository uses the `@welshman/store` derivation functions with the app's `repository` (and `tracker` for relay-scoped views). The [`Events`](./requests#querying-the-repository-events) plugin wraps the common cases as projections. The derivation functions are:
-
-- `deriveItemsByKey<T>({filters, eventToItem, getKey, repository})` — the live keyed collection `DerivedPlugin` builds on
-- `deriveEvents(opts)` / `deriveEventsById(opts)` / `makeDeriveEvent(opts)` — event stores, each a `Projection` whose getter is the matching one-shot query
-- `deriveEventsByIdByUrl(opts)` / `deriveEventsByIdForUrl(opts)` — relay-scoped views (also take the `tracker`)
-- `deriveIsDeleted(repository, event)` — reactive deletion status
+A custom store derived straight from the repository uses the [`@welshman/store` derivations](../store/derivations) with `repository: app.repository`. The [`Events`](./requests#querying-the-repository-events) plugin wraps the common cases as projections.
 
 ## The `Domain` plugin
 

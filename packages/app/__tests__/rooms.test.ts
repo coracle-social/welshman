@@ -1,4 +1,5 @@
 import {describe, it, expect} from "vitest"
+import {sleep} from "@welshman/lib"
 import {
   ROOM_MEMBERS,
   ROOM_ADMINS,
@@ -48,29 +49,34 @@ const makeEvent = (
 
 // Seeds the relay profile the room-state self-check reads, then publishes each
 // event and attributes it to the relay so it lands in the by-url index.
-const makeApp = (events: TrustedEvent[]) => {
+const makeRooms = async (events: TrustedEvent[]) => {
   const app = new App()
 
   app.use(Relays).set(URL, new Relay(URL, {self: RELAY}))
 
   for (const event of events) {
-    app.repository.publish(event)
-    app.tracker.track(event.id, URL)
+    app.repository.tracker.track(event.id, URL)
+    await app.repository.publish(event)
   }
 
-  return app
+  const rooms = app.use(Rooms)
+
+  // The rooms catch up on what's stored asynchronously
+  await sleep(10)
+
+  return rooms
 }
 
-const membersOf = (events: TrustedEvent[]) =>
-  Array.from(makeApp(events).use(Rooms).members(URL, ROOM).get()).sort()
+const membersOf = async (events: TrustedEvent[]) =>
+  Array.from((await makeRooms(events)).members(URL, ROOM).get()).sort()
 
-const statusOf = (events: TrustedEvent[], pubkey: string) =>
-  makeApp(events).use(Rooms).membershipStatus(URL, ROOM, pubkey).get()
+const statusOf = async (events: TrustedEvent[], pubkey: string) =>
+  (await makeRooms(events)).membershipStatus(URL, ROOM, pubkey).get()
 
 describe("Rooms membership", () => {
-  it("applies ops published after the snapshot", () => {
+  it("applies ops published after the snapshot", async () => {
     expect(
-      membersOf([
+      await membersOf([
         makeEvent(ROOM_MEMBERS, RELAY, 100, [ALICE]),
         makeEvent(ROOM_ADD_MEMBER, ADMIN, 200, [BOB]),
         makeEvent(ROOM_ADMINS, RELAY, 50, [ADMIN]),
@@ -78,10 +84,10 @@ describe("Rooms membership", () => {
     ).toEqual([ALICE, BOB].sort())
   })
 
-  it("lets a newer snapshot supersede the ops it already folded in", () => {
+  it("lets a newer snapshot supersede the ops it already folded in", async () => {
     // The relay regenerated 39002 after the add, and dropped Bob while doing it.
     expect(
-      membersOf([
+      await membersOf([
         makeEvent(ROOM_ADMINS, RELAY, 50, [ADMIN]),
         makeEvent(ROOM_ADD_MEMBER, ADMIN, 100, [BOB]),
         makeEvent(ROOM_MEMBERS, RELAY, 200, [ALICE]),
@@ -89,33 +95,33 @@ describe("Rooms membership", () => {
     ).toEqual([ALICE])
   })
 
-  it("takes the member from the p tag rather than the op's author", () => {
+  it("takes the member from the p tag rather than the op's author", async () => {
     // The admin authors the add; Bob is its subject. Reading `pubkey` here would
     // make the admin a member and leave Bob out.
     expect(
-      membersOf([
+      await membersOf([
         makeEvent(ROOM_ADMINS, RELAY, 50, [ADMIN]),
         makeEvent(ROOM_ADD_MEMBER, ADMIN, 100, [BOB]),
       ]),
     ).toEqual([BOB])
   })
 
-  it("ignores ops from a pubkey with no authority over the room", () => {
+  it("ignores ops from a pubkey with no authority over the room", async () => {
     expect(
-      membersOf([
+      await membersOf([
         makeEvent(ROOM_ADMINS, RELAY, 50, [ADMIN]),
         makeEvent(ROOM_ADD_MEMBER, MALLORY, 100, [MALLORY]),
       ]),
     ).toEqual([])
   })
 
-  it("accepts ops authored by the relay itself", () => {
-    expect(membersOf([makeEvent(ROOM_ADD_MEMBER, RELAY, 100, [BOB])])).toEqual([BOB])
+  it("accepts ops authored by the relay itself", async () => {
+    expect(await membersOf([makeEvent(ROOM_ADD_MEMBER, RELAY, 100, [BOB])])).toEqual([BOB])
   })
 
-  it("applies a remove published after the snapshot", () => {
+  it("applies a remove published after the snapshot", async () => {
     expect(
-      membersOf([
+      await membersOf([
         makeEvent(ROOM_ADMINS, RELAY, 50, [ADMIN]),
         makeEvent(ROOM_MEMBERS, RELAY, 100, [ALICE, BOB]),
         makeEvent(ROOM_REMOVE_MEMBER, ADMIN, 200, [BOB]),
@@ -123,43 +129,42 @@ describe("Rooms membership", () => {
     ).toEqual([ALICE])
   })
 
-  it("resolves join and leave by recency, not by arrival order", () => {
+  it("resolves join and leave by recency, not by arrival order", async () => {
     // Published newest-first, so anything reading the repository in insertion
     // order sees the join last and reports Pending.
     expect(
-      statusOf([makeEvent(ROOM_LEAVE, ALICE, 200), makeEvent(ROOM_JOIN, ALICE, 100)], ALICE),
+      await statusOf([makeEvent(ROOM_LEAVE, ALICE, 200), makeEvent(ROOM_JOIN, ALICE, 100)], ALICE),
     ).toEqual(MembershipStatus.Initial)
 
     expect(
-      statusOf([makeEvent(ROOM_JOIN, ALICE, 200), makeEvent(ROOM_LEAVE, ALICE, 100)], ALICE),
+      await statusOf([makeEvent(ROOM_JOIN, ALICE, 200), makeEvent(ROOM_LEAVE, ALICE, 100)], ALICE),
     ).toEqual(MembershipStatus.Pending)
   })
 
-  it("drops a request the membership state has already answered", () => {
+  it("drops a request the membership state has already answered", async () => {
     const events = [
       makeEvent(ROOM_ADMINS, RELAY, 50, [ADMIN]),
       makeEvent(ROOM_JOIN, ALICE, 100),
       makeEvent(ROOM_ADD_MEMBER, ADMIN, 200, [ALICE]),
     ]
 
-    expect(statusOf(events, ALICE)).toEqual(MembershipStatus.Granted)
-    expect(makeApp(events).use(Rooms).pendingJoins(URL).get()).toEqual([])
+    expect(await statusOf(events, ALICE)).toEqual(MembershipStatus.Granted)
+    expect((await makeRooms(events)).pendingJoins(URL).get()).toEqual([])
   })
 
-  it("keeps a request the membership state hasn't caught up with", () => {
+  it("keeps a request the membership state hasn't caught up with", async () => {
     const events = [makeEvent(ROOM_MEMBERS, RELAY, 100, []), makeEvent(ROOM_JOIN, ALICE, 200)]
 
-    expect(statusOf(events, ALICE)).toEqual(MembershipStatus.Pending)
+    expect(await statusOf(events, ALICE)).toEqual(MembershipStatus.Pending)
     expect(
-      makeApp(events)
-        .use(Rooms)
+      (await makeRooms(events))
         .pendingJoins(URL)
         .get()
         .map(e => e.pubkey),
     ).toEqual([ALICE])
   })
 
-  it("keeps other requests pending when one of them is accepted", () => {
+  it("keeps other requests pending when one of them is accepted", async () => {
     // Accepting Alice makes the relay regenerate 39002, stamped with the moment it did so.
     // Bob asked earlier and nobody has answered him, so his request has to survive it.
     const events = [
@@ -170,18 +175,17 @@ describe("Rooms membership", () => {
       makeEvent(ROOM_MEMBERS, RELAY, 200, [ALICE]),
     ]
 
-    expect(statusOf(events, ALICE)).toEqual(MembershipStatus.Granted)
-    expect(statusOf(events, BOB)).toEqual(MembershipStatus.Pending)
+    expect(await statusOf(events, ALICE)).toEqual(MembershipStatus.Granted)
+    expect(await statusOf(events, BOB)).toEqual(MembershipStatus.Pending)
     expect(
-      makeApp(events)
-        .use(Rooms)
+      (await makeRooms(events))
         .pendingJoins(URL)
         .get()
         .map(e => e.pubkey),
     ).toEqual([BOB])
   })
 
-  it("drops a request answered by an op the snapshot has already folded in", () => {
+  it("drops a request answered by an op the snapshot has already folded in", async () => {
     // Bob was admitted and later removed, and the relay has regenerated 39002 since. The
     // remove no longer changes the member set, but it is still what answered his request.
     const events = [
@@ -192,22 +196,22 @@ describe("Rooms membership", () => {
       makeEvent(ROOM_MEMBERS, RELAY, 300, []),
     ]
 
-    expect(membersOf(events)).toEqual([])
-    expect(statusOf(events, BOB)).toEqual(MembershipStatus.Initial)
-    expect(makeApp(events).use(Rooms).pendingJoins(URL).get()).toEqual([])
+    expect(await membersOf(events)).toEqual([])
+    expect(await statusOf(events, BOB)).toEqual(MembershipStatus.Initial)
+    expect((await makeRooms(events)).pendingJoins(URL).get()).toEqual([])
   })
 
-  it("treats a room admin as granted without a membership entry", () => {
-    expect(statusOf([makeEvent(ROOM_ADMINS, RELAY, 50, [ADMIN])], ADMIN)).toEqual(
+  it("treats a room admin as granted without a membership entry", async () => {
+    expect(await statusOf([makeEvent(ROOM_ADMINS, RELAY, 50, [ADMIN])], ADMIN)).toEqual(
       MembershipStatus.Granted,
     )
   })
 
-  it("reports a member with no outstanding request as granted", () => {
-    expect(statusOf([makeEvent(ROOM_MEMBERS, RELAY, 100, [ALICE])], ALICE)).toEqual(
+  it("reports a member with no outstanding request as granted", async () => {
+    expect(await statusOf([makeEvent(ROOM_MEMBERS, RELAY, 100, [ALICE])], ALICE)).toEqual(
       MembershipStatus.Granted,
     )
-    expect(statusOf([makeEvent(ROOM_MEMBERS, RELAY, 100, [ALICE])], BOB)).toEqual(
+    expect(await statusOf([makeEvent(ROOM_MEMBERS, RELAY, 100, [ALICE])], BOB)).toEqual(
       MembershipStatus.Initial,
     )
   })

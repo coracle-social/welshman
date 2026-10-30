@@ -14,7 +14,7 @@ Requests events from a single relay using the given filters. Returns a promise t
 - `signal?` - AbortSignal for cancellation
 - `priority?` - Send priority on the socket's queue
 - `multiplex?` - Pass `false` to send each subscription as it was asked for, rather than letting [`socketPolicyMultiplex`](./policy#socketpolicymultiplex) merge it with others. Defaults to `true`
-- `tracker?` - Event tracker for deduplication
+- `tracker?` - A [`Tracker`](../store/tracker) for deduplication
 - `context?` - Adapter context
 - `autoClose?` - Close the subscription after EOSE, on socket disconnect, or at the timeout, whichever comes first
 - `timeout?` - Close the subscription this many milliseconds after the relay is sent it, so time spent waiting in the socket's queue doesn't count. A request that is never sent, as on a socket that never opens, closes this long after it was made. Defaults to 8 seconds with `autoClose`, and to none without

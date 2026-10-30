@@ -7,6 +7,17 @@ import {MessagingRelayLists} from "./messagingRelayLists.js"
 import {RelayStats} from "./relayStats.js"
 import type {IApp} from "../app.js"
 
+// The id a reference names, or the address of the replaceable event it names
+const getRefIdOrAddress = (ref: IEventRef) => {
+  let idOrAddress = ref.id
+
+  if (!idOrAddress && ref.pubkey && ref.kind !== undefined && isReplaceableKind(ref.kind)) {
+    idOrAddress = new Address(ref.kind, ref.pubkey, ref.identifier ?? "").toString()
+  }
+
+  return idOrAddress
+}
+
 /**
  * The app's relay router. Reach it via `app.use(Router)`.
  *
@@ -86,7 +97,7 @@ export class Router implements FeedRouter {
     }
 
     if (ref.id) {
-      const event = this.app.repository.getEvent(ref.id)
+      const event = await this.app.repository.getEvent(ref.id)
 
       if (event) {
         relays.push(...(await getRelays(event.pubkey)))
@@ -96,19 +107,17 @@ export class Router implements FeedRouter {
     return uniq(relays)
   }
 
-  // Relays an event was found on: the tracker's record (keyed by event id) plus
-  // any relay hints carried on the reference.
-  private resolveSeen = (ref: IEventRef) => {
+  // The reference's hints, plus the tracker's relays once reading the event has hydrated them
+  private resolveSeen = async (ref: IEventRef) => {
     const relays = ref.relays ? [...ref.relays] : []
+    const idOrAddress = getRefIdOrAddress(ref)
 
-    if (ref.id) {
-      relays.push(...this.app.tracker.getRelays(ref.id))
-    } else if (ref.pubkey && ref.kind !== undefined && isReplaceableKind(ref.kind)) {
-      const address = new Address(ref.kind, ref.pubkey, ref.identifier ?? "").toString()
-      const event = this.app.repository.getEvent(address)
+    if (idOrAddress) {
+      const event = await this.app.repository.getEvent(idOrAddress)
+      const id = event?.id ?? ref.id
 
-      if (event) {
-        relays.push(...this.app.tracker.getRelays(event.id))
+      if (id) {
+        relays.push(...this.app.repository.tracker.getRelays(id))
       }
     }
 

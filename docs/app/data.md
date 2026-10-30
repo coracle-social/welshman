@@ -222,17 +222,19 @@ How much a kind-9041 goal has raised, read from the receipts in the repository.
 ```typescript
 const progress = app.use(ZapGoals).progress(goalEvent, [url])
 
-progress.get()
+progress.subscribe($progress => render($progress))
+await progress.load()
 // {zaps, amount, target, contributors} — amounts in millisats
 ```
 
 Each receipt is validated against its recipient's zapper, and receipts that arrived
 after the goal's `closed_at` are dropped. The projection updates as receipts land
-and as the zappers they're checked against finish loading.
+and as the zappers they're checked against finish loading. `load()` reads the receipts fresh,
+against whichever zappers have loaded so far.
 
 ## Topics
 
-Hashtags with usage counts, derived from the repository's tag index.
+Hashtags with usage counts, each counted by the stored events that carry it.
 
 ```typescript
 const topics = app.use(Topics)

@@ -40,8 +40,12 @@ type AppOptions = {
   config?: AppConfig
   getAdapter?: AdapterFactory          // net-layer adapter factory
   policies?: AppPolicy[]               // side effects to install at construction
+  repository?: Repository              // where events live; a MemoryRepository by default
+  wrapManager?: WrapManager            // which wraps were unwrapped, over the same repository
 }
 ```
+
+A [`SqliteRepository`](../store/repository#sqliterepository) passed as `repository` keeps events across sessions and loads none of them at startup. Each [collection plugin](./plugins#derivedplugin-t) still reads every stored event of its kinds into memory the first time it's used, and keeps them there. The wraps it keeps come back too, and the app unwraps each one it doesn't know was unwrapped, so pass a `wrapManager` restored from wherever you persist its `dump()` alongside it.
 
 ## `AppConfig`
 
@@ -68,8 +72,7 @@ interface IApp {
   onCleanup: (unsubscriber: Unsubscriber) => void
   netContext: NetContext               // {pool, repository, getAdapter} for the net layer
   pool: Pool                           // connection pool
-  tracker: Tracker                     // tracks which relays have seen each event
-  repository: Repository               // the local event store / single source of truth
+  repository: Repository               // the single source of truth for events
   wrapManager: WrapManager             // NIP-59 gift-wrap bookkeeping
 }
 ```
@@ -97,7 +100,7 @@ Plugins reach their own dependencies the same way (`this.app.use(Network)`), so 
 app.cleanup()
 ```
 
-`cleanup()` runs every registered teardown in reverse registration order, then clears the `pool`, `tracker`, `repository`, and `wrapManager`. The order matters for teardowns that restore something they replaced: `appPolicyCacheDecrypt` and `appPolicyLogSignerMethods` both wrap `user.signer`, and each unwraps in the opposite order it wrapped.
+`cleanup()` runs every registered teardown in reverse registration order, then clears the `pool`. A repository or wrap manager the app created for itself is cleared too; one passed in belongs to the caller and is left as it is. The order matters for teardowns that restore something they replaced: `appPolicyCacheDecrypt` and `appPolicyLogSignerMethods` both wrap `user.signer`, and each unwraps in the opposite order it wrapped.
 
 A plugin that owns a resource the app can't see, such as a queue, a timer, or an outside subscription, registers its own teardown with `onCleanup`:
 
@@ -125,7 +128,7 @@ type AppPolicy = (app: IApp) => Unsubscriber
 
 | Policy | What it does |
 |---|---|
-| `appPolicyIngest` | Verifies events received on any socket and passes them to `app.ingestEvent`, which skips DVM and ephemeral kinds and writes the rest to the `repository` and `tracker`. That populates every repository-backed store. A custom ingest policy can call `app.ingestEvent` after its own check. |
+| `appPolicyIngest` | Verifies events received on any socket and passes them to `app.ingestEvent`, which skips DVM and ephemeral kinds, records each one's relay on the repository's tracker, and writes it to the `repository`. That populates every store-backed collection. A custom ingest policy can call `app.ingestEvent` after its own check. |
 | `appPolicyRelayStats` | Pipes socket activity into the [`RelayStats`](./routing#relay-quality) store. |
 | `appPolicyNotify` | Pipes `NOTIFY` messages into the [`Notify`](./data#relay-notifications) store. |
 | `appPolicyWraps` | Enqueues existing and newly-arriving gift-wrap events for unwrapping. |

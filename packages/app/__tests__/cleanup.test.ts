@@ -1,5 +1,5 @@
 import {describe, it, expect} from "vitest"
-import {get} from "svelte/store"
+import {MemoryRepository, get} from "@welshman/store"
 import {NOTE, WRAP} from "@welshman/util"
 import {Nip01Signer, Nip59} from "@welshman/signer"
 import {App} from "../src/app.js"
@@ -17,6 +17,8 @@ const makeApp = async () => {
 
   return {signer, user, app: new App({user, policies: defaultAppPolicies})}
 }
+
+const dump = (app: App) => (app.repository instanceof MemoryRepository ? app.repository.dump() : [])
 
 const tick = (ms = 500) => new Promise(resolve => setTimeout(resolve, ms))
 
@@ -58,7 +60,7 @@ describe("app teardown", () => {
     // A publication that kept publishing would pull a fresh socket out of the cleared
     // pool and write its event back into the cleared repository
     expect(app.pool.has(url)).toBe(false)
-    expect(app.repository.dump().length).toBe(0)
+    expect(dump(app).length).toBe(0)
     expect(get(app.use(Publisher).history)).toEqual([])
   })
 
@@ -91,7 +93,42 @@ describe("app teardown", () => {
 
     await tick()
 
-    expect(app.repository.dump().length).toBe(0)
+    expect(dump(app).length).toBe(0)
     expect(app.wrapManager.dump().length).toBe(0)
+  })
+
+  it("clears a repository it made for itself", async () => {
+    const app = new App()
+
+    await app.repository.publish({
+      id: "a".repeat(64),
+      pubkey: "b".repeat(64),
+      kind: NOTE,
+      created_at: 0,
+      content: "",
+      tags: [],
+    })
+
+    app.cleanup()
+
+    expect(dump(app)).toEqual([])
+  })
+
+  it("leaves a repository it was handed to whoever handed it over", async () => {
+    const repository = new MemoryRepository()
+    const event = {
+      id: "a".repeat(64),
+      pubkey: "b".repeat(64),
+      kind: NOTE,
+      created_at: 0,
+      content: "",
+      tags: [],
+    }
+
+    await repository.publish(event)
+
+    new App({repository}).cleanup()
+
+    expect(repository.dump()).toEqual([event])
   })
 })

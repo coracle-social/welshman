@@ -60,7 +60,7 @@ const makeApp = async (events: TrustedEvent[]) => {
     },
   })
 
-  app.repository.publish(await signer.sign(makeEvent(RELAYS, {tags: [["r", RELAY]]})))
+  await app.repository.publish(await signer.sign(makeEvent(RELAYS, {tags: [["r", RELAY]]})))
 
   return {app, requested}
 }
@@ -75,7 +75,7 @@ describe("editing the user's own list", () => {
     // Without a subscriber the collection has no repository listener and reads empty.
     plugin.index.$.subscribe(noop)
 
-    app.repository.publish(await roomList([["old", "wss://old.example.com/"]]))
+    await app.repository.publish(await roomList([["old", "wss://old.example.com/"]]))
 
     // Let the async eventToItem commit the item to the index.
     await sleep(50)
@@ -108,7 +108,9 @@ describe("editing the user's own list", () => {
 
     plugin.index.$.subscribe(noop)
 
-    app.repository.publish(await signer.sign(makeEvent(MUTES, {content, tags: [["p", OTHER]]})))
+    await app.repository.publish(
+      await signer.sign(makeEvent(MUTES, {content, tags: [["p", OTHER]]})),
+    )
 
     await sleep(50)
 

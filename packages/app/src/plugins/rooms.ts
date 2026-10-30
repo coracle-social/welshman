@@ -1,6 +1,4 @@
-import {derived} from "svelte/store"
-import type {Readable} from "svelte/store"
-import {gte, max, pushToMapKey} from "@welshman/lib"
+import {gte, max, noop, pushToMapKey} from "@welshman/lib"
 import type {Maybe} from "@welshman/lib"
 import {
   ROOM_META,
@@ -19,6 +17,7 @@ import {
 } from "@welshman/util"
 import type {TrustedEvent} from "@welshman/util"
 import {
+  derived,
   deriveEventsByIdByUrl,
   deriveItems,
   deriveItemsByKeyByUrl,
@@ -28,7 +27,7 @@ import {
   projection,
   projectFrom,
 } from "@welshman/store"
-import type {EventToItem, ItemsByKey, Projection} from "@welshman/store"
+import type {Readable, EventToItem, ItemsByKey, Projection} from "@welshman/store"
 import {
   RoomCreate,
   RoomDelete,
@@ -107,7 +106,6 @@ const deriveRoomState = <R extends EventReader>(
         ? makeRoomKey(url, item.identifier() ?? "")
         : undefined,
     revalidateOn: app.use(Relays).index.$,
-    tracker: app.tracker,
     repository: app.repository,
   })
 
@@ -227,7 +225,6 @@ export class Rooms {
     const deletedAt = derived(
       deriveEventsByIdByUrl({
         filters: [{kinds: [ROOM_DELETE]}],
-        tracker: app.tracker,
         repository: app.repository,
       }),
       $eventsByIdByUrl => {
@@ -247,13 +244,12 @@ export class Rooms {
       },
     )
 
+    const roomMetas = deriveRoomState(app, ROOM_META, app.use(Domain).reader(RoomMetaKind))
+    const roomMembers = deriveRoomState(app, ROOM_MEMBERS, app.use(Domain).reader(RoomMembers))
+    const roomAdmins = deriveRoomState(app, ROOM_ADMINS, app.use(Domain).reader(RoomAdmins))
+
     const index = derived(
-      [
-        deriveRoomState(app, ROOM_META, app.use(Domain).reader(RoomMetaKind)),
-        deriveRoomState(app, ROOM_MEMBERS, app.use(Domain).reader(RoomMembers)),
-        deriveRoomState(app, ROOM_ADMINS, app.use(Domain).reader(RoomAdmins)),
-        deletedAt,
-      ],
+      [roomMetas, roomMembers, roomAdmins, deletedAt],
       ([$metas, $members, $admins, $deletedAt]) => {
         const result = new Map<string, Room>()
 
@@ -293,7 +289,6 @@ export class Rooms {
           app.use(Relays).index.$,
           deriveEventsByIdByUrl({
             filters: [{kinds: [ROOM_ADD_MEMBER, ROOM_REMOVE_MEMBER, ROOM_JOIN, ROOM_LEAVE]}],
-            tracker: app.tracker,
             repository: app.repository,
           }),
         ],
@@ -326,11 +321,20 @@ export class Rooms {
     )
 
     const fetch = (key: string) => this.fetch(key)
-    const read = (key: string) => this.index.get().get(key)
+
+    // A room is read once each of its states has the writes and parses it has outstanding
+    const read = async (key: string) => {
+      await Promise.all([roomMetas.read(key), roomMembers.read(key), roomAdmins.read(key)])
+
+      return this.index.get().get(key)
+    }
 
     this.load = makeLoadItem(fetch, read)
     this.forceLoad = makeForceLoadItem(fetch, read)
     this.one = makeDeriveItem(index, this.load)
+
+    // The repository answers asynchronously, so a read is only current while something listens
+    app.onCleanup(this.membership.subscribe(noop))
   }
 
   // The relay's `self` pubkey gates every room-state event, so load the relay

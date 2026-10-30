@@ -15,7 +15,7 @@ Base class for all adapters. Handles events and cleanup.
 ### Built-in Adapters
 
 - `SocketAdapter(socket)` - WebSocket relay connections
-- `LocalAdapter(repository)` - A `Repository` answering as a relay at `LOCAL_RELAY_URL`
+- `LocalAdapter(repository)` - A [repository](../store/repository) answering as a relay at `LOCAL_RELAY_URL`. A REQ or COUNT the repository fails to answer gets `CLOSED` with an `error:` reason
 - `MockAdapter(url, sendHandler)` - Testing with manual control
 
 ### Factory

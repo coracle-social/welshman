@@ -3,12 +3,12 @@
 A `NetContext` holds the instances a net call operates against:
 
 - `pool?: Pool` - Socket connection pool
-- `repository?: Repository` - Event storage and retrieval
+- `repository?: Repository` - The [repository](../store/repository) behind `LOCAL_RELAY_URL`, whose `isDeleted` also screens incoming events
 - `getAdapter?: (url, context) => AbstractAdapter | undefined` - Custom adapter factory
 
 ## Supplying a context
 
-Pass `context` to each `request`, `publish`, or `load` call. There is no default: a relay url throws without `context.pool`, and `LOCAL_RELAY_URL` throws without `context.repository`.
+Pass `context` to each `request`, `publish`, or `load` call. There is no default. A relay url throws without `context.pool`, and `LOCAL_RELAY_URL` throws without `context.repository`.
 
 An `App` from `@welshman/app` owns one context per instance as `app.netContext`, so each identity gets its own pool and repository. `app.use(Network)` passes it for you.
 

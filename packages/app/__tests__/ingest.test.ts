@@ -14,18 +14,18 @@ describe("app.ingestEvent", () => {
     const app = new App({policies: []})
     const event = await Nip01Signer.ephemeral().sign(makeEvent(NOTE))
 
-    app.ingestEvent(event, URL)
+    await app.ingestEvent(event, URL)
 
-    expect(app.repository.getEvent(event.id)).toEqual(event)
-    expect(app.tracker.getRelays(event.id)).toEqual(new Set([URL]))
+    expect(await app.repository.getEvent(event.id)).toEqual(event)
+    expect(app.repository.tracker.getRelays(event.id)).toEqual(new Set([URL]))
   })
 
   it("skips ephemeral kinds", async () => {
     const app = new App({policies: []})
     const event = await Nip01Signer.ephemeral().sign(makeEvent(20001))
 
-    app.ingestEvent(event, URL)
+    await app.ingestEvent(event, URL)
 
-    expect(app.repository.getEvent(event.id)).toBeUndefined()
+    expect(await app.repository.getEvent(event.id)).toBeUndefined()
   })
 })

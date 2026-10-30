@@ -1,7 +1,6 @@
-import type {Readable, Unsubscriber} from "svelte/store"
-import {on, noop, always, randomId} from "@welshman/lib"
+import {noop, always, randomId} from "@welshman/lib"
 import {WRAP, verifyEvent} from "@welshman/util"
-import type {TrustedEvent} from "@welshman/util"
+import type {Readable, Unsubscriber} from "@welshman/store"
 import {SocketEvent, isRelayEvent, makeSocketPolicyAuth} from "@welshman/net"
 import type {RelayMessage, Socket} from "@welshman/net"
 import type {SignerOptions} from "@welshman/signer"
@@ -102,16 +101,9 @@ export const appPolicyNotify: AppPolicy = app => {
 export const appPolicyWraps: AppPolicy = app => {
   const wraps = app.use(Wraps)
 
-  for (const wrap of app.repository.query([{kinds: [WRAP]}])) {
-    wraps.enqueue(wrap)
-  }
-
-  return on(app.repository, "update", ({added}: {added: TrustedEvent[]}) => {
-    for (const event of added) {
-      if (event.kind === WRAP) {
-        wraps.enqueue(event)
-      }
-    }
+  return app.repository.observe({
+    filters: [{kinds: [WRAP]}],
+    onUpdate: ({added}) => added.forEach(wraps.enqueue),
   })
 }
 

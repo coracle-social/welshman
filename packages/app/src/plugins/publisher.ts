@@ -1,5 +1,3 @@
-import type {Subscriber} from "svelte/store"
-import {writable} from "svelte/store"
 import {
   addToMapKey,
   append,
@@ -19,6 +17,8 @@ import {
   prep,
   makePow,
 } from "@welshman/util"
+import {writable} from "@welshman/store"
+import type {Subscriber} from "@welshman/store"
 import {PublishStatus, PublishResult, PublishResultsByRelay} from "@welshman/net"
 import {ISigner, Nip01Signer, Nip59} from "@welshman/signer"
 import type {IApp} from "../app.js"
@@ -405,6 +405,8 @@ const sendStage: Stage = async (draft, {app, publication, enter}) => {
 
 export const STAGES: Stage[] = [delayStage, wrapStage, powStage, signStage, sendStage]
 
+const onStoreError = (error: unknown) => console.error("Failed to store a publication", error)
+
 /** Per-app publish pipeline, reached via `app.use(Publisher)`. */
 export class Publisher {
   history = writable<Publication[]>([])
@@ -412,7 +414,7 @@ export class Publisher {
   // What cleanup stops, since a retry drops attempts from `history` that may still be running
   private unsettled = new Set<Publication>()
 
-  // The publications sharing each event's repository copy, which goes when the last is aborted
+  // The publications sharing each event's stored copy, which goes when the last is aborted
   private holders = new Map<string, Set<Publication>>()
 
   // Paces how fast publications enter the pipeline.
@@ -515,7 +517,7 @@ export class Publisher {
 
   private hold(publication: Publication, event: HashedEvent) {
     addToMapKey(this.holders, event.id, publication)
-    this.app.repository.publish(event)
+    this.app.repository.publish(event).catch(onStoreError)
   }
 
   private release(publication: Publication, id: string) {
@@ -525,7 +527,7 @@ export class Publisher {
 
     if (!holders?.size) {
       this.holders.delete(id)
-      this.app.repository.removeEvent(id)
+      this.app.repository.removeEvent(id).catch(onStoreError)
     }
   }
 
@@ -541,7 +543,7 @@ export class Publisher {
         this.release(publication, current.id)
         this.hold(publication, event)
       } else if (event !== current) {
-        this.app.repository.publish(event)
+        this.app.repository.publish(event).catch(onStoreError)
       }
 
       current = event
@@ -554,7 +556,8 @@ export class Publisher {
 
   // Tracks the event that reaches relays: the event itself, or for a gift wrap the wrap
   private trackSent(publication: Publication) {
-    const {tracker, wrapManager} = this.app
+    const {repository, wrapManager} = this.app
+    const {tracker} = repository
     const {recipient} = publication.request
     let sentId = recipient ? undefined : publication.event.id
 

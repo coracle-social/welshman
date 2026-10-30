@@ -1,7 +1,7 @@
 import EventEmitter from "events"
 import {call, sleep, on} from "@welshman/lib"
 import {isRelayUrl, matchFilters, Filter} from "@welshman/util"
-import {LOCAL_RELAY_URL, Repository} from "./repository.js"
+import type {Repository, RepositoryUpdate} from "@welshman/store"
 import {
   RelayMessage,
   RelayMessageType,
@@ -15,6 +15,8 @@ import {
 import {Socket, SocketEvent} from "./socket.js"
 import {Unsubscriber} from "./util.js"
 import type {NetContext} from "./context.js"
+
+export const LOCAL_RELAY_URL = "local://welshman.relay/"
 
 export enum AdapterEvent {
   Receive = "receive",
@@ -68,7 +70,7 @@ export class LocalAdapter extends AbstractAdapter {
     super()
 
     this._unsubscribers.push(
-      on(repository, "update", ({added}) => {
+      on(repository, "update", ({added}: RepositoryUpdate) => {
         for (const [subId, filters] of this.subs.entries()) {
           for (const event of added) {
             if (matchFilters(filters, event)) {
@@ -106,36 +108,52 @@ export class LocalAdapter extends AbstractAdapter {
   }
 
   #handleEVENT([_, event]: ClientEvent) {
-    this.repository.publish(event)
-
-    // Callers generally expect async relays
-    sleep(1).then(() => this.#receive([RelayMessageType.Ok, event.id, true, ""]))
+    Promise.all([this.repository.publish(event), sleep(1)]).then(
+      () => this.#receive([RelayMessageType.Ok, event.id, true, ""]),
+      error => this.#receive([RelayMessageType.Ok, event.id, false, String(error)]),
+    )
   }
 
   #handleCLOSE([_, subId]: ClientClose) {
     this.subs.delete(subId)
   }
 
-  #handleCOUNT([_, subId, ...filters]: ClientCount) {
-    // Callers generally expect async relays
-    sleep(1).then(() => {
-      const count = this.repository.query(filters).length
+  // As a relay would, refuse what the repository failed to answer, rather than leave it hanging
+  async #handleCOUNT([_, subId, ...filters]: ClientCount) {
+    try {
+      // Callers generally expect async relays
+      await sleep(1)
+
+      const count = await this.repository.count(filters)
 
       this.#receive([RelayMessageType.Count, subId, {count}])
-    })
+    } catch (error) {
+      this.#receive([RelayMessageType.Closed, subId, `error: ${String(error)}`])
+    }
   }
 
-  #handleREQ([_, subId, ...filters]: ClientReq) {
+  async #handleREQ([_, subId, ...filters]: ClientReq) {
     this.subs.set(subId, filters)
 
-    // Callers generally expect async relays
-    sleep(1).then(() => {
-      for (const event of this.repository.query(filters)) {
-        this.#receive([RelayMessageType.Event, subId, event])
-      }
+    try {
+      // Callers generally expect async relays
+      await sleep(1)
 
-      this.#receive([RelayMessageType.Eose, subId])
-    })
+      const events = await this.repository.query(filters)
+
+      // The subscription may have been closed while the repository answered
+      if (this.subs.has(subId)) {
+        for (const event of events) {
+          this.#receive([RelayMessageType.Event, subId, event])
+        }
+
+        this.#receive([RelayMessageType.Eose, subId])
+      }
+    } catch (error) {
+      if (this.subs.delete(subId)) {
+        this.#receive([RelayMessageType.Closed, subId, `error: ${String(error)}`])
+      }
+    }
   }
 }
 

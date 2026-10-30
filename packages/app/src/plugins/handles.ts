@@ -2,10 +2,10 @@ import {noop, tryCatch, batcher, postJson} from "@welshman/lib"
 import type {Maybe} from "@welshman/lib"
 import {queryProfile, displayNip05} from "@welshman/util"
 import type {Handle} from "@welshman/util"
-import type {ProfileReader} from "@welshman/domain"
 import {deriveDeduplicated, projection} from "@welshman/store"
-import {LoadableMapPlugin} from "./base.js"
 import type {Projection} from "@welshman/store"
+import type {ProfileReader} from "@welshman/domain"
+import {LoadableMapPlugin} from "./base.js"
 import {Profiles} from "./profiles.js"
 
 /**

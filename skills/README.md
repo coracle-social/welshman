@@ -22,8 +22,8 @@ The command prompts for which skills to install and which agent tool to install 
 | welshman-util | Core nostr types, events, filters, tags, keys, NIPs, and the relay-selection routing DSL |
 | welshman-domain | Nostr event kinds as Reader/Writer/Query classes: profiles, lists, rooms, handlers, zaps |
 | welshman-lib | Utilities: LRU, emitter, deferred, task queue |
-| welshman-net | Relay connections, request/publish, auth, Repository/Tracker |
-| welshman-store | Svelte store primitives over a Repository |
+| welshman-net | Relay connections, request/publish, auth, gift-wrap tracking |
+| welshman-store | Repositories (memory, SQLite), Tracker, live views, svelte-compatible stores |
 | welshman-signer | Signing, login methods, encrypted events |
 | welshman-feeds | Dynamic feed construction |
 | welshman-app | Instance-based client: plugins, sessions, publishing, requests |

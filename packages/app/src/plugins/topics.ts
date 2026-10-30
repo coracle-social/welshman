@@ -1,11 +1,9 @@
-import {readable, derived} from "svelte/store"
-import type {Readable} from "svelte/store"
-import {on} from "@welshman/lib"
-import {tagValues, topicTags} from "@welshman/util"
-import type {RepositoryUpdate} from "@welshman/net"
-import {deriveItems, projection} from "@welshman/store"
+import {on, add, throttle} from "@welshman/lib"
+import type {Maybe} from "@welshman/lib"
+import {normalizeTopic} from "@welshman/util"
+import {readable, derived, deriveItems, projection} from "@welshman/store"
+import type {Readable, RepositoryUpdate, Projection} from "@welshman/store"
 import {createSearch} from "./base.js"
-import type {Projection} from "@welshman/store"
 import type {Search} from "./base.js"
 import type {IApp} from "../app.js"
 
@@ -14,51 +12,70 @@ export type Topic = {
   count: number
 }
 
-/**
- * Hashtag topics with occurrence counts, derived live from the app's
- * repository tag index.
- */
+const onCountError = (error: unknown) => console.error("Failed to count topics", error)
+
+// Tag values that normalize to the same topic count together
+const toTopicsByName = (counts: Map<string, number>) => {
+  const topicsByName = new Map<string, Topic>()
+
+  for (const [value, count] of counts) {
+    const name = normalizeTopic(value)
+
+    topicsByName.set(name, {name, count: add(topicsByName.get(name)?.count, count)})
+  }
+
+  return topicsByName
+}
+
+/** Hashtag topics, each counted by the stored events that carry it. */
 export class Topics {
   byName: Projection<Map<string, Topic>>
   all: Projection<Topic[]>
   topicSearch: Readable<Search<string, Topic>>
 
   constructor(readonly app: IApp) {
-    const topicsByName = new Map<string, Topic>()
-
-    const addTopic = (name: string) => {
-      const topic = topicsByName.get(name)
-
-      if (topic) {
-        topic.count++
-      } else {
-        topicsByName.set(name, {name, count: 1})
-      }
-    }
-
-    for (const tagString of app.repository.eventsByTag.keys()) {
-      if (tagString.startsWith("t:")) {
-        addTopic(tagString.slice(2).toLowerCase())
-      }
-    }
+    let topicsByName = new Map<string, Topic>()
 
     this.byName = projection(
-      readable(topicsByName, set =>
-        on(app.repository, "update", ({added}: RepositoryUpdate) => {
-          let dirty = false
+      readable(topicsByName, set => {
+        let stopped = false
+        let current: Maybe<AbortController>
 
-          for (const event of added) {
-            for (const name of tagValues(topicTags("t"), event.tags)) {
-              addTopic(name)
-              dirty = true
-            }
-          }
+        // A recount supersedes any still in flight, whose answer would be older
+        const recount = throttle(1000, () => {
+          if (!stopped) {
+            current?.abort()
+            current = new AbortController()
 
-          if (dirty) {
-            set(topicsByName)
+            const {signal} = current
+
+            app.repository.countTags("t", {signal}).then(
+              counts => {
+                topicsByName = toTopicsByName(counts)
+                set(topicsByName)
+              },
+              error => {
+                if (!signal.aborted) onCountError(error)
+              },
+            )
           }
-        }),
-      ),
+        })
+
+        // Removals carry only ids, so any of them might have been tagged
+        const unsubscribe = on(app.repository, "update", ({added, removed}: RepositoryUpdate) => {
+          if (removed.size > 0 || added.some(event => event.tags.some(tag => tag[0] === "t"))) {
+            recount()
+          }
+        })
+
+        recount()
+
+        return () => {
+          stopped = true
+          current?.abort()
+          unsubscribe()
+        }
+      }),
       () => topicsByName,
     )
 

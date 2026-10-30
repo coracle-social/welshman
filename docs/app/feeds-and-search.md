@@ -40,7 +40,7 @@ A WoT-range feed resolves to the pubkeys whose score falls within a fraction of 
 Fuzzy ([Fuse.js](https://fusejs.io)) search lives on the plugin that owns the data: `Profiles.profileSearch`, `Topics.topicSearch`, and `Relays.relaySearch`. Each is a `Readable<Search<...>>` that rebuilds as the collection changes. Profile search also fires a NIP-50 network search and ranks results by web of trust.
 
 ```typescript
-import {get} from "svelte/store"
+import {get} from "@welshman/store"
 
 const profileSearch = get(app.use(Profiles).profileSearch)
 const topicSearch = get(app.use(Topics).topicSearch)
