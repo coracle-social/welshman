@@ -353,12 +353,14 @@ describe("SqliteRepository", () => {
     expect(plain(await store.query([{kinds: [1]}], {relay: URL}))).toEqual([event])
   })
 
-  it("refuses to open a database that fails to start", async () => {
+  it("refuses to open a database that fails to start, and lets go of its connection", async () => {
     const call = (() => Promise.reject(new Error("no storage"))) as SqliteRpc
+    const close = vi.fn()
 
     await expect(
-      SqliteRepository.open({connection: {...engineConnection(), call}}),
+      SqliteRepository.open({connection: {...engineConnection(), call, close}}),
     ).rejects.toThrow("no storage")
+    expect(close).toHaveBeenCalled()
   })
 
   it("marks an event verified only once a copy checked before it was stored arrives", async () => {

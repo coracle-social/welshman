@@ -1,6 +1,7 @@
 import {uniq, noop} from "@welshman/lib"
+import type {Maybe} from "@welshman/lib"
 import {Resolver, Address, isReplaceableKind} from "@welshman/util"
-import type {RelayRoute, RelaySelection, IEventRef} from "@welshman/util"
+import type {RelayRoute, RelaySelection, IEventRef, ResolveRoute} from "@welshman/util"
 import type {FeedRouter} from "@welshman/feeds"
 import {RelayLists} from "./relayLists.js"
 import {MessagingRelayLists} from "./messagingRelayLists.js"
@@ -39,8 +40,15 @@ export class Router implements FeedRouter {
   // Resolve selections into a scored `RelayScenario`
   resolve = (selections: RelaySelection[]) => this.resolver.scenario(selections)
 
-  // Resolve a single route into concrete relay urls.
+  // Resolve a single route into concrete relay urls, through the app's override for its type if it has one.
   resolveRoute = (route: RelayRoute) => {
+    // Overrides are keyed by type, so the one found takes this route
+    const override = this.app.config.routes?.[route.type] as Maybe<ResolveRoute>
+
+    return override ? override(route) : this.resolveOwnRoute(route)
+  }
+
+  private resolveOwnRoute = (route: RelayRoute) => {
     switch (route.type) {
       // Signed out is a legitimate state on a read path, so contribute no relays
       // rather than rejecting the whole resolution.

@@ -61,7 +61,14 @@ export class SqliteRepository<M extends SqliteExtension = Record<never, never>>
   ) => {
     const repository = new SqliteRepository(options)
 
-    await repository.start()
+    try {
+      await repository.start()
+    } catch (error) {
+      // Nobody else holds the repository to let go of its connection
+      await repository.close()
+
+      throw error
+    }
 
     return repository
   }

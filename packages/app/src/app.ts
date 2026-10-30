@@ -1,6 +1,6 @@
 import {call} from "@welshman/lib"
 import {isDVMKind, isEphemeralKind} from "@welshman/util"
-import type {TrustedEvent} from "@welshman/util"
+import type {TrustedEvent, RouteOverrides} from "@welshman/util"
 import {MemoryRepository} from "@welshman/store"
 import type {Unsubscriber, Repository} from "@welshman/store"
 import {Pool, WrapManager} from "@welshman/net"
@@ -13,6 +13,8 @@ export type AppConfig = {
   getDefaultRelays?: () => string[]
   getIndexerRelays?: () => string[]
   getSearchRelays?: () => string[]
+  // Routes the app resolves itself in place of the router, e.g. to keep to its own relays
+  routes?: RouteOverrides
 }
 
 export type AppOptions = {

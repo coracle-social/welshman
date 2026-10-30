@@ -185,6 +185,11 @@ export class RelayScenario {
 
 export type ResolveRoute = (route: RelayRoute) => MaybeAsync<string[]>
 
+// A resolver per route type, each handed a route of its own type.
+export type RouteOverrides = {
+  [T in RelayRoute["type"]]?: (route: Extract<RelayRoute, {type: T}>) => MaybeAsync<string[]>
+}
+
 export class Resolver {
   constructor(
     readonly routeResolver: ResolveRoute,

@@ -29,6 +29,24 @@ describe("Router", () => {
     expect(scenario.getUrls()).toEqual([URL])
   })
 
+  it("resolves a route through the app's override for its type, and the rest itself", async () => {
+    const OTHER = "wss://other.example.com/"
+    const router = new App({
+      config: {
+        getIndexerRelays: () => [OTHER],
+        routes: {
+          pubkeyOutbox: () => [URL],
+          relay: ({url}) => (url === URL ? [url] : []),
+        },
+      },
+    }).use(Router)
+
+    expect(await router.resolveRoute({type: "pubkeyOutbox", pubkey: "a".repeat(64)})).toEqual([URL])
+    expect(await router.resolveRoute({type: "relay", url: URL})).toEqual([URL])
+    expect(await router.resolveRoute({type: "relay", url: OTHER})).toEqual([])
+    expect(await router.resolveRoute({type: "index"})).toEqual([OTHER])
+  })
+
   // The feeds engine's own rules emit userInbox/userMessaging, so a rejection
   // here failed every feed for a logged-out visitor.
   it("resolves feed selections when there is no user", async () => {
